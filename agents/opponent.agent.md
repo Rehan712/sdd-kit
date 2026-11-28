@@ -153,11 +153,15 @@ Closed findings need not be re-litigated without new evidence. Root cause is
 process diagnosis; Class is stable across files and process categories. Keep
 finding IDs and Prior references across open/resolved/reopened transitions.
 
-The invoker runs `spec-gate.sh floor`, then `spec-gate.sh round` before every
-invocation and persists the returned report with `round --complete`. Rounds
-1–3 are allowed; exit 4 denies round 4+ without a scoped, timestamped user
-waiver or accepted spec revision for that exact gate/next round in STATUS
-Decisions. Never author a waiver, reset an interrupted reservation or soften a
+The invoker runs `spec-gate.sh round <spec> opponent --ensure-floor` (or
+`spec-gate.sh floor` then `spec-gate.sh round`) before every invocation, hands
+you the floor's compact receipt (`FLOOR-*/summary.txt` in `fast` mode — on
+Round 2+ under `first-and-rc`, `suite=deferred` is expected because fix checks
+ran and the full `gate_checks` suite runs before Reality-Check), and persists
+the returned report with `round --complete`. Rounds 1–3 are allowed; exit 4
+denies round 4+ without a scoped, timestamped user waiver or accepted spec
+revision for that exact gate/next round in STATUS Decisions. Never author a
+waiver, reset an interrupted reservation or soften a
 severity to meet a cost/round target. Reconcile interrupted invocations first.
 Use the current floor captures; additional attacks may execute fresh checks.
 Floor and reality-check still block missing evidence independently of findings.

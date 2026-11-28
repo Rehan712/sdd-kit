@@ -86,3 +86,50 @@ rows; an executed suite does not decide semantic coverage. A reservation refusal
 stops dispatch. Use --reconcile for interrupted reports; never reset history.
 Models, separate gates and security-review authority retain their existing roles.
 Measure actual usage or record unknown; compare cost alongside 14-day defects.
+
+## Configurable verification modes
+
+Deterministic verification is optional and configurable at four layers
+(**precedence:** `SDD_VERIFICATION_*` env > `spec.md` frontmatter >
+`.specify/stack.yml` > `git config` > mode default). Inspect the resolved
+policy for any spec with:
+
+```bash
+bash scripts/spec-gate.sh mode "$SPEC"
+```
+
+| Mode | Default for | What runs |
+|---|---|---|
+| `fast` | **New specs** (`new-spec.sh`) | Git-native tree fingerprint (`ls-files --stage` + `diff-files` + untracked + O(N+D) awk filter + single batched `git hash-object --stdin-paths` + active spec semantic docs + declared `verification_inputs` / `verification_environment`, ~50ms). `spec-gate.sh round "$SPEC" "$GATE" --ensure-floor` (or `spec-gate.sh floor "$SPEC" --gate "$GATE"` + `round`) runs `sdd-analyze` (including FM/INV planning validation when tables exist), `spec-ac-coverage`, lightweight `spec-evidence`, and `gate_checks` once per unique tree state — **never** re-running every historical task's `*Verify:*`. Cache reuse is on by default (Reality-Check after an Opponent `CLEARED` reuses the floor in <0.1s) and each floor publishes a compact `FLOOR-*/summary.txt` receipt so gates cite passing output without re-running tests. Under `verification_floor: first-and-rc` (default in `fast`), Opponent round 2+ defers full `gate_checks` to Reality-Check. Stage checkpoints default to `off`. Workers use `spec-run.sh --from-task --no-tick --summary --return` (emits a verified `Verification-Return: fast` receipt, zero snapshots) + `spec-gate.sh accept` (~20ms, mutex-locked for parallel `[P]` safety); single-task CLI runs can also tick directly via `spec-run.sh --from-task --summary`. Reality-Check `READY` checks every `AC-###` in `spec.md`, and `spec-pr.sh` verifies sealed `CLEARED` + `READY` rounds and a current full-suite floor against `HEAD`. |
+| `off` | Opt-out (`--verification off`) | Lightweight classic workflow: `spec-run.sh --from-task --summary` ticks directly; `spec-gate.sh floor` and `spec-gate.sh checkpoint` skip immediately; `spec-gate.sh round` enforces `round_cap` without requiring a floor; `spec-pr.sh` checks `CLEARED` + `READY` in `STATUS.md`. |
+| `strict` | Existing `verification_contract: 1` specs | Full cryptographic `vf_snapshot`, per-task `Verification-Return` + `spec-gate.sh accept`, strict stage checkpoints, canonical report grammar, and `vf_release_check`. |
+
+Configure per-project in `.specify/stack.yml` (all keys optional):
+
+```yaml
+verification_mode: fast           # off | fast | strict
+verification_floor: first-and-rc  # off | first-and-rc | before-gates
+verification_rerun_tasks: false   # false | true  (re-run all [x] task Verify in floor/checkpoint)
+verification_checkpoints: off     # off | configured | strict
+verification_round_cap: 3         # 0 (unlimited) or positive integer
+```
+
+Or set machine/repository defaults with `git config` (use `--local` for one
+repo, `--global` for all repos):
+
+```bash
+git config --global sdd.verificationMode fast          # off | fast | strict
+git config --global sdd.verificationFloor first-and-rc # off | first-and-rc | before-gates
+git config --global sdd.verificationRerunTasks false   # true | false
+git config --global sdd.verificationCheckpoints off    # off | configured | strict
+git config --global sdd.verificationRoundCap 3         # 0 or positive integer
+```
+
+Override for a single new spec with
+`scripts/new-spec.sh --verification off|fast|strict "<title>"`, or for a single
+command via `SDD_VERIFICATION_MODE`, `SDD_VERIFICATION_FLOOR`,
+`SDD_VERIFICATION_RERUN_TASKS`, `SDD_VERIFICATION_CHECKPOINTS`, or
+`SDD_VERIFICATION_ROUND_CAP`. Pass `--ensure-floor` to `spec-gate.sh round` to
+run/reuse the floor and reserve the round in one command, and `--force-suite`
+to `spec-gate.sh floor` (or `round --ensure-floor --force-suite`) to run
+`gate_checks` even when `first-and-rc` would defer them.

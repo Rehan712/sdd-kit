@@ -16,6 +16,13 @@
   `<project>/.specify/routing.md` names its own planning,
   implementation and review skills and agents per file signal (see [Project skills and agents](skills-and-routing.md)).
   Both are committed with the project.
+- **Verification mode and floor policy**: new specs default to `fast`
+  (Git-fingerprinted, cached floors, no historical task re-runs, checkpoints
+  off). Override per-project in `<project>/.specify/stack.yml`
+  (`verification_mode: off | fast | strict`, `verification_floor:`,
+  `verification_rerun_tasks:`, `verification_checkpoints:`,
+  `verification_round_cap:`), globally via `git config --global sdd.verificationMode`,
+  or per-spec via `new-spec.sh --verification` (see [Verification](verification.md)).
 - **Editing skills/agents**: edit them **in this repo only** — then re-run
   `setup.sh` (or `apply-models.sh` + `build-adapters.sh`) so the model-stamped
   `build/` copies and the Codex/Copilot/Antigravity adapters pick the change up. Without a

@@ -511,6 +511,12 @@ check_project() {
 
   if [[ -f "$proj/.specify/stack.yml" ]]; then
     pass "stack.yml present"
+    local vmode_default
+    if vmode_default="$(vf_default_new_spec_mode "$proj" 2>&1)"; then
+      info "default verification mode for new specs: $vmode_default"
+    else
+      fail "stack.yml verification policy invalid: $vmode_default"
+    fi
     local stacks
     stacks=$(yml_list "$proj/.specify/stack.yml" stacks)
     if [[ -n "$stacks" ]]; then

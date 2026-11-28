@@ -89,26 +89,26 @@ grep -qE "\*\*$TASK_ID\*\*" "$TASKS" || { echo "task $TASK_ID not found in $TASK
 RUN_CWD="${RUN_CWD:-$PWD}"
 [[ -d "$RUN_CWD" ]] || { echo "--cwd is not a directory: $RUN_CWD" >&2; exit 2; }
 
-# Versioned capture path is additive; legacy default output/ticking stays below.
-# A frontmatter that cannot be read, and a contract key that is not exactly
-# one key of value 1, are failures, never the legacy path (vf_contract).
-contract="$(vf_contract "$SPEC_DIR/spec.md")" || exit 3
-if [[ "$contract" == 1 ]] || (( SUMMARY || FROM_TASK || RETURN )); then
+# Versioned strict capture path vs fast/off lightweight path.
+# vf_policy validates verification_contract first (fail closed on malformed keys).
+vf_policy "$SPEC_DIR" "$RUN_CWD" || exit 3
+contract="$VF_POLICY_CONTRACT"
+if [[ "$VF_POLICY_MODE" == strict ]] || { [[ "$VF_POLICY_EXPLICIT" == 0 ]] && (( RETURN || SUMMARY || FROM_TASK )); }; then
   (( FROM_TASK == 0 || ${#CMD[@]} == 0 )) || { echo '--from-task and explicit command are exclusive' >&2; exit 2; }
   vf_writer_init
   mkdir -p "$SPEC_DIR/notes/verification" || exit 3
   binding="$(mktemp "$SPEC_DIR/notes/verification/bindings.XXXXXX")" || exit 3
   vf_binding_snapshot "$SPEC_DIR" "$binding" || exit 3
   policy=never
-  if [[ "$contract" == 1 ]]; then
+  if [[ "$contract" == 1 || "$VF_POLICY_MODE" == strict ]]; then
     vf_task_info "$binding" "$TASK_ID" || exit 3
     policy="${VF_TASK[10]:-never}"
   fi
   if (( RETURN )); then
-    [[ "$contract" == 1 && "${VF_TASK[5]}" != manual ]] || { echo '--return needs an automated versioned task' >&2; exit 3; }
+    [[ ( "$contract" == 1 || "$VF_POLICY_MODE" == strict ) && "${VF_TASK[5]}" != manual ]] || { echo '--return needs an automated versioned task' >&2; exit 3; }
   fi
   if (( FROM_TASK )); then
-    [[ "$contract" == 1 && "${VF_TASK[5]}" != manual ]] || { echo '--from-task needs an automated versioned task' >&2; exit 3; }
+    [[ ( "$contract" == 1 || "$VF_POLICY_MODE" == strict ) && "${VF_TASK[5]}" != manual ]] || { echo '--from-task needs an automated versioned task' >&2; exit 3; }
     CMD=("$(command -v bash)" -o pipefail -c "$VF_TASK_COMMAND")
   fi
   VF_KEY_PATTERN="$KEY" VF_NO_TICK="$NO_TICK"
@@ -141,12 +141,26 @@ if [[ "$contract" == 1 ]] || (( SUMMARY || FROM_TASK || RETURN )); then
   exit 0
 fi
 
+# In fast / off modes, --from-task extracts the task's backticked *Verify:*
+# command directly without running full repository snapshots.
+if (( FROM_TASK )); then
+  (( ${#CMD[@]} == 0 )) || { echo '--from-task and explicit command are exclusive' >&2; exit 2; }
+  verify_line="$("$SPEC_TASK" show "$SPEC_DIR" "$TASK_ID" | awk '/\*Verify:\*/ {sub(/^.*\*Verify:\*[[:space:]]*/,""); print; exit}')"
+  if [[ "$verify_line" != \`* ]]; then
+    echo "--from-task needs a backtick-delimited *Verify:* command on $TASK_ID" >&2; exit 3
+  fi
+  verify_cmd="${verify_line#\`}"
+  verify_cmd="${verify_cmd%%\`*}"
+  [[ -n "$verify_cmd" ]] || { echo "--from-task found an empty *Verify:* command on $TASK_ID" >&2; exit 3; }
+  CMD=("$(command -v bash)" -o pipefail -c "$verify_cmd")
+fi
+
 # --- hashing (BSD + GNU safe): shasum -a 256, then sha256sum, then cksum ----
 hash_file() {
-  if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$1" | awk '{print "sha256:" substr($1,1,12)}'
-  elif command -v sha256sum >/dev/null 2>&1; then
+  if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$1" | awk '{print "sha256:" substr($1,1,12)}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print "sha256:" substr($1,1,12)}'
   else
     cksum "$1" | awk '{print "cksum:" $1}'
   fi
@@ -154,20 +168,26 @@ hash_file() {
 
 # --- run, capturing combined output; keep the real exit code ----------------
 full="$(vf_full_captures "$RUN_CWD")" || exit 3
-out="$(mktemp "${TMPDIR:-/tmp}/spec-run.XXXXXX")" || exit 1
-trap 'rm -f "$out"' EXIT
+vf_writer_init
+out_dir="$(mktemp -d "${TMPDIR:-/tmp}/spec-run.XXXXXX")" || exit 1
+VF_STAGING="$out_dir"
+out="$out_dir/out"
 
 printf -v cmd_str '%s ' "${CMD[@]}"; cmd_str="${cmd_str% }"   # display form
 
 ts="$(date +%Y-%m-%dT%H:%M:%S)"
-echo "\$ $cmd_str" >&2
+if (( ! SUMMARY && ! RETURN )); then
+  echo "\$ $cmd_str" >&2
+fi
 # No `set -e` in this script, so a non-zero command does not abort us — we want
 # its exit code. Not a pipeline, so pipefail is irrelevant here.
 ( cd "$RUN_CWD" && vf_caller_locale && "${CMD[@]}" ) >"$out" 2>&1
 rc=$?
 
-# Echo the captured output so the operator sees exactly what ran.
-cat "$out" >&2
+# Echo the captured output so the operator sees exactly what ran (unless --summary/--return).
+if (( ! SUMMARY && ! RETURN )); then
+  cat "$out" >&2
+fi
 
 digest="$(hash_file "$out")"
 # Key line for the one-line evidence: --key match (last), else last non-empty line.
@@ -179,17 +199,25 @@ keyline="$(printf '%s' "$keyline" | sed -E 's/[[:cntrl:]]//g; s/^[[:space:]]+//;
 [[ -z "$keyline" ]] && keyline="(no output)"
 if [[ "$full" == false ]]; then keyline="${keyline:0:450}"; fi
 
-# --- append the record to notes/evidence.md --------------------------------
+# Record fast-mode receipt when returning a worker block (or always in fast mode for audit).
+receipt_id=''
+if (( RETURN )); then
+  vf_fast_record_receipt "$SPEC_DIR" "$TASK_ID" "$rc" "$cmd_str" "$keyline" "$digest" "$ts" || { rm -f "$out"; exit 3; }
+  receipt_id="$VF_FAST_RECEIPT_ID"
+fi
+
+# --- append the record to notes/evidence.md under lock ---------------------
 notes="$SPEC_DIR/notes"
 mkdir -p "$notes"
 evfile="$notes/evidence.md"
+vf_fast_lock "$SPEC_DIR" || { rm -f "$out"; exit 3; }
 [[ -f "$evfile" ]] || printf '# Evidence log\n\nCaptured acceptance runs, appended by `spec-run.sh`. One block per run.\n' > "$evfile"
-
 {
   printf '\n## %s — %s\n\n' "$TASK_ID" "$ts"
   printf -- '- **Command:** `%s`\n' "$cmd_str"
   printf -- '- **Cwd:** %s\n' "$RUN_CWD"
   printf -- '- **Exit:** %s\n' "$rc"
+  [[ -z "$receipt_id" ]] || printf -- '- **Receipt:** %s\n' "$receipt_id"
   printf -- '- **Captured:** %s · %s (over full output)\n\n' "$ts" "$digest"
   printf '```text\n'
   if [[ "$full" == true ]]; then cat "$out"
@@ -197,7 +225,35 @@ evfile="$notes/evidence.md"
   else printf '%s\n' "$keyline"; fi
   printf '```\n'
 } >> "$evfile"
+vf_fast_unlock
 
+if (( RETURN && rc == 0 )); then
+  printf 'Verification-Return: fast\nTask: %s\nReceipt: %s\nCommand: %s\nKey: %s\nDigest: %s\n' \
+    "$TASK_ID" "$receipt_id" "$cmd_str" "$keyline" "$digest"
+  rm -f "$out"
+  if (( ! NO_TICK )); then
+    echo 'captured; invoker must validate a return with spec-gate accept before ticking' >&2
+  fi
+  exit 0
+fi
+
+if (( SUMMARY || RETURN )); then
+  vf_bound_line "$VF_SUCCESS_BYTES" \
+    "task=$TASK_ID mode=$VF_POLICY_MODE exit=$rc key=$(printf '%s' "$keyline" | vf_escape | head -c 450) digest=$digest evidence=notes/evidence.md"
+  if (( rc != 0 )); then
+    vf_diagnostics "$out"
+    rm -f "$out"
+    exit "$rc"
+  fi
+  rm -f "$out"
+  if (( ! NO_TICK )); then
+    evidence="$cmd_str → $keyline (see notes/evidence.md)"
+    "$SPEC_TASK" "done" "$SPEC_DIR" "$TASK_ID" --evidence "$evidence" >/dev/null
+  fi
+  exit 0
+fi
+
+rm -f "$out"
 echo "recorded $TASK_ID run (exit $rc, $digest) → ${evfile/#$HOME/~}" >&2
 
 # --- verdict ----------------------------------------------------------------

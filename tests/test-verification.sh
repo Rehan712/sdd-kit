@@ -1052,6 +1052,33 @@ gate_execute_fixture() {
     _ "$SCRIPTS/verification-lib.sh" "$SANDBOX/gate-fresh" "$1" "$2" "$3" "$SANDBOX/gate-records" "$4"
 }
 
+# The listing git shortens loses nothing vf_run_ledger_path would have kept,
+# tracked or untracked, in a spec git tracks part of and in one wholly
+# untracked, with every name near `reports` that is not it; and it does lose
+# the ledger directories, which is the point of it.
+test_ls_files_drops_exactly_run_ledgers() {
+  local spec repo d path n=0
+  spec="$(make_verification_git_dir lsfiles)"
+  repo="$(cd "$spec/../../.." && pwd -P)"
+  d="$repo/.specify/specs/999-sibling/notes"
+  for path in captures/CAP-1-x/a verification/sequence verification/reports/x verification/reports/deep/x \
+      verification/report/x verification/reportsx/x verification/r/x verification/Reports/x verification/rEports/x \
+      verification/floors/FLOOR-x/meta.nul verification/xreports/x 'verification/re ports/x' other/x; do
+    mkdir -p "$(dirname "$d/$path")"; printf x > "$d/$path"
+    n=$((n+1)); (( n % 2 )) || fixture_git -C "$repo" add -f -- "$d/$path"
+    mkdir -p "$(dirname "${d/999-sibling/998-untracked}/$path")"; printf x > "${d/999-sibling/998-untracked}/$path"
+  done
+  bash -c '. "$1"; cd "$2" || exit 9
+    keep() { while IFS= read -r -d "" p; do vf_run_ledger_path "$p" || printf "%s\0" "$p"; done; }
+    vf_ls_files "$2" --cached --others --exclude-standard > "$3/listed" || exit 9
+    keep < "$3/listed" > "$3/got"
+    git ls-files --cached --others --exclude-standard -z | keep > "$3/want"
+    cmp "$3/got" "$3/want" || exit 1
+    [[ "$(tr "\0" "\n" < "$3/got" | grep -c -E "99[89]-")" == 6 ]] || exit 2
+    ! tr "\0" "\n" < "$3/listed" | grep -E "notes/(captures|verification/(floors|report|reportsx|r|xreports|re ports))/" || exit 3' \
+    _ "$SCRIPTS/verification-lib.sh" "$repo" "$SANDBOX" || t_fail 'vf_ls_files and vf_run_ledger_path disagree'
+}
+
 declare_inputs_fixture() { # repo saved-stack path... -> stack.yml declaring exactly these inputs
   local repo="$1" saved="$2"; shift 2
   { sed '/^verification_inputs:/d' "$saved"; printf 'verification_inputs:\n'; printf "  - '%s'\n" "$@"; } > "$repo/.specify/stack.yml"

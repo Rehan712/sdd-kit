@@ -101,7 +101,32 @@ check_bindings() { # <plan|tasks>
     if [[ -n "$(fm_get "$spec" verification_contract)" ]]; then
       pass "verification contract bindings valid for $mode phase"
     else
-      pass "legacy verification contract remains compatible"
+      # In fast mode, validate authored FM/INV planning tables if present so
+      # upfront planning rigor stays active without strict runtime ceremony.
+      if vf_policy "$SPEC_DIR" >/dev/null 2>&1 && [[ "$VF_POLICY_MODE" == fast ]]; then
+        local fdiag f_rc=0 f_saw=0
+        fdiag="$(mktemp "${TMPDIR:-/tmp}/sdd-analyze-fastbind.XXXXXX" 2>/dev/null)" || fdiag=""
+        if [[ -n "$fdiag" ]]; then
+          vf_fast_bindings_check "$SPEC_DIR" "$mode" 2> "$fdiag" || f_rc=$?
+          while IFS= read -r line; do
+            case "$line" in
+              error:*) f_saw=1; fail "verification bindings (fast): ${line#error: }" ;;
+              warning:*) warn "verification bindings (fast): ${line#warning: }" ;;
+              ?*) f_saw=1; fail "verification bindings (fast): $line" ;;
+            esac
+          done < "$fdiag"
+          rm -f "$fdiag"
+          if (( f_rc != 0 && f_saw == 0 )); then
+            fail "fast verification binding check failed with exit $f_rc"
+          elif (( f_rc == 0 )); then
+            pass "fast verification mode bindings valid for $mode phase"
+          fi
+        else
+          pass "legacy verification contract remains compatible"
+        fi
+      else
+        pass "legacy verification contract remains compatible"
+      fi
     fi
   fi
   rm -f "$diag" "$catalog"

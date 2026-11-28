@@ -75,11 +75,14 @@ If a stack isn't listed, fall back to: "is there a test that asserts the AC, and
 Do not trust the `[x]` checkboxes in `tasks.md`. They're claims. You verify.
 
 **First, the deterministic floor:** consume the current result of
-`spec-gate.sh floor <spec-dir>` and its validated command captures. It runs the
-analyzer, AC coverage and evidence integrity checks plus declared gate_checks.
-Do not duplicate unchanged validated suite execution. Missing, stale, damaged
-or unknown-validity proof must be refreshed before reliance. New investigations
-may execute additional checks; shared execution never substitutes for judgment.
+`spec-gate.sh floor <spec-dir>` (or `round --ensure-floor`) and its compact
+receipt (`FLOOR-*/summary.txt` in `fast` mode; validated `CAP-*` captures in
+`strict` mode). It runs the analyzer, AC coverage and evidence integrity checks
+plus declared `gate_checks` on the current `Source` digest. Do not duplicate
+unchanged validated suite execution — checks showing `[PASS ...]` on the current
+`Source` are already proven green. Missing, stale, damaged or unknown-validity
+proof must be refreshed before reliance. New investigations may execute
+additional checks; shared execution never substitutes for judgment.
 
 For each AC row:
 
@@ -148,13 +151,13 @@ persist the returned canonical report. Rounds 1–3 are allowed; exit 4 denies
 round 4+ without exact-gate/exact-next-round user authorization with a later UTC
 timestamp in STATUS Decisions. Reconcile interrupted reservations first.
 
-Every round includes every AC, full criterion/revision, evidence references and
-affected-input mapping. From round 2 require the prior reviewed source manifest
+Every round includes every AC, evidence references and affected-input mapping
+(in `fast` mode, cite `<FLOOR-id>` / `<FAST-id>` / `notes/evidence.md; review: <semantic explanation>` — `CAP-*` captures and `; sha256:<criterion digest>` apply to `strict` / `verification_contract: 1` specs, where full criterion/revision digests are mandatory). From round 2 require the prior reviewed source manifest
 and diff including relevant staged, dirty and untracked changes. In v1 the
 whole-source impact set is conservative: any shared input change may invalidate
 all rows. FAIL/MISSING, changed criteria, dependencies, unknown impact and an
 uncertain earlier review require renewed evaluation. `carried (round n)` requires unchanged criterion, transitive inputs and
-currently valid local evidence from an authentic completed PASS row. Carry references point to a renewed PASS, never another carried row. Evidence cells use `CAP-id; review: <semantic explanation>`; the referenced observation must be current. Same filenames never suffice. A floor execution is
+currently valid local evidence from an authentic completed PASS row. Carry references point to a renewed PASS, never another carried row. In `strict` mode Evidence cells use `CAP-id; review: <semantic explanation>`; the referenced observation must be current. Same filenames never suffice. A floor execution is
 not a semantic PASS, and independent source access remains unrestricted.
 
 ## Hard rules

@@ -143,7 +143,7 @@ For each batch `spec-graph.sh next` prints:
 5. **Run cross-cutting passes** when security-reviewer triggers apply: the task's diff, the persona's checklist. The built-in branch-wide review is not a per-task pass — it runs once, before the first opponent round (§5).
 6. **Record state** only after successful script acceptance; refresh STATUS.
 7. **Commit the passing task** on the spec branch: `git -C "$WT" add -- <the task's files and the spec dir> && git -C "$WT" commit` (never `add -A` after a multi-task batch — it sweeps a sibling's edits into this commit) with the conventional message (`<type>(<scope>): <subject>` + `Implements T### of spec NNN-slug` + `Refs:`). One task, one commit — this is what makes the opponent's per-commit diff review and any rollback cheap. Never push.
-8. Run the stage checkpoint before dispatching the next stage; then move to the next batch.
+8. Run the stage checkpoint (when `checkpoints` is not `off`) before dispatching the next stage; then move to the next batch.
 
 ### 5. Gate rounds
 
@@ -220,6 +220,28 @@ The user (or `/sdd:implement`) decides what to do next. Per-task commits on the 
 
 Use the worktree-local scripts when changing the kit itself; otherwise use the
 installed scripts. Let S be that scripts directory, SPEC the live spec path.
+Check the spec's resolved policy once at start with
+`bash "$S/spec-gate.sh" mode "$SPEC"` (`mode=fast | off | strict`):
+
+- **`mode=fast` (default for new specs):** Workers still run
+  `bash "$S/spec-run.sh" "$SPEC" T### --from-task --no-tick --summary --return`
+  (zero full-repo snapshots; writes a verified `FAST-*` receipt to
+  `notes/evidence.md` and prints a compact `Verification-Return: fast` block —
+  workers never touch `tasks.md`, eliminating parallel `[P]` tick races). Save
+  it to `notes/verification/returns/T###.txt` and run
+  `bash "$S/spec-gate.sh" accept "$SPEC" T### "$R"` (~20ms, verifies the real
+  receipt and ticks `tasks.md` under lock right before the per-task commit).
+  Skip `spec-gate.sh checkpoint` when `checkpoints=off`. Before each gate, run
+  `bash "$S/spec-gate.sh" round "$SPEC" "$GATE" --ensure-floor` (single call:
+  reuses a fresh floor or runs the Git-fingerprinted floor with `first-and-rc`
+  deferral, writes compact `FLOOR-*/summary.txt`, and reserves the round); pass
+  that `summary.txt` path to the gate so it never re-runs passing checks, then
+  persist the report with `round --complete`.
+- **`mode=off`:** Same lightweight worker return + `accept` (zero snapshots),
+  skip `checkpoint` and `floor`, and still run `spec-gate.sh round` /
+  `round --complete` when `round_cap` is non-zero.
+- **`mode=strict` (`verification_contract: 1`):** Follow steps 1–7 below in full.
+
 Read the task verbatim and provide an authoritative brief: exact source revision,
 decided anchors/seams, REQ/AC text, required FM/INV tests, Verify and acceptance —
 `bash "$S/spec-brief.sh" "$SPEC" T###` copies exactly that from the artifacts

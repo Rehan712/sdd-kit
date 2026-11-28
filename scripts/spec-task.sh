@@ -125,12 +125,12 @@ mutate() {
 
 # A frontmatter that cannot be read, and a contract key that is not exactly
 # one key of value 1, are failures, never the legacy path, which would tick a
-# versioned task on --evidence alone (vf_contract).
-CONTRACT="$(vf_contract "$SPEC_DIR/spec.md")" || exit 3
+# versioned task on --evidence alone (vf_policy validates vf_contract first).
+vf_policy "$SPEC_DIR" || exit 3
 if [[ "$CMD" != list ]]; then
   [[ "$TASK_ID" =~ ^T[0-9][0-9][0-9][a-z0-9]*$ ]] || { echo 'invalid task ID' >&2; exit 2; }
 fi
-if [[ "$CONTRACT" == 1 && "$CMD" =~ ^(start|undo|done)$ ]]; then
+if [[ "$VF_POLICY_MODE" == strict && "$CMD" =~ ^(start|undo|done)$ ]]; then
   vf_writer_init
   if [[ "$CMD" != "done" ]]; then
     vf_lock "$SPEC_DIR" || exit 3
@@ -149,6 +149,13 @@ if [[ "$CONTRACT" == 1 && "$CMD" =~ ^(start|undo|done)$ ]]; then
   fi
   [[ "$(cut -f4 <<< "$row")" == 1 ]] || { echo 'REFUSED: versioned task requires spec-gate accept / --return-file' >&2; exit 3; }
   vf_lock "$SPEC_DIR" || exit 3
+elif [[ "$CMD" == "done" && -n "$RETURN_FILE" ]]; then
+  vf_writer_init
+  vf_fast_accept "$SPEC_DIR" "$TASK_ID" "$RETURN_FILE"
+  exit $?
+elif [[ "$CMD" =~ ^(start|undo|done)$ ]]; then
+  vf_writer_init
+  vf_fast_lock "$SPEC_DIR" || exit 3
 fi
 
 case "$CMD" in

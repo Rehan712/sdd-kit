@@ -43,8 +43,10 @@ refreshed briefs. Higher-priority instructions and project-local rules prevail.
 Implement the behavior and its tests together. Capture the task Verify with
 `spec-run.sh <spec-dir> <task> --from-task --no-tick --summary --return`,
 preserving the real exit. A passing capture prints the complete
-`Verification-Return` block — capture ID, canonical summary and every required
-FM/INV mapping (`Failure modes: none` when the required set is empty). Return
+`Verification-Return` block (`Verification-Return: fast` with a verified receipt
+in `fast`/`off` mode, or `Verification-Return: 1` with capture ID, canonical
+summary and every required FM/INV mapping in `strict` mode, using
+`Failure modes: none` when the required set is empty). Return
 that block exactly as printed; never type or edit one. Only a manual task opens
 the [verification contract](../templates/verification-contract.md): its
 "Structured worker return" section has the `Manual observation:` form.

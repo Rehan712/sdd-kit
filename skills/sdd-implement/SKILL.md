@@ -325,6 +325,27 @@ session may be on another CLI: "follow the model policy", not "opus/high".
 
 Use the worktree-local scripts when changing the kit itself; otherwise use the
 installed scripts. Let S be that scripts directory, SPEC the live spec path.
+Check the spec's resolved policy once at start with
+`bash "$S/spec-gate.sh" mode "$SPEC"` (`mode=fast | off | strict`):
+
+- **`mode=fast` (default for new specs):** Single-task direct runs use
+  `bash "$S/spec-run.sh" "$SPEC" T### --from-task --summary` (zero snapshots,
+  bounded summary, mutex-locked tick). Dispatched workers use
+  `--from-task --no-tick --summary --return` (emits a lightweight
+  `Verification-Return: fast` receipt) + `spec-gate.sh accept` (~20ms, verifies
+  the real run and ticks under lock with zero parallel `[P]` races). Skip
+  `spec-gate.sh checkpoint` when `checkpoints=off`; when `checkpoints=configured`,
+  it runs only the stage's configured commands. Before each gate, run
+  `bash "$S/spec-gate.sh" round "$SPEC" "$GATE" --ensure-floor` (single call:
+  Git-fingerprinted, cached on unchanged trees, skips re-running historical
+  tasks, defers full `gate_checks` on Opponent Round 2+ under `first-and-rc`,
+  emits compact `FLOOR-*/summary.txt`, and reserves the round); pass
+  `summary.txt` to the gate, then persist the report with `round --complete`.
+- **`mode=off`:** Run `bash "$S/spec-run.sh" "$SPEC" T### --from-task --summary`
+  (or worker `--return` + `accept`). Skip `checkpoint` and `floor`; still run
+  `spec-gate.sh round` / `round --complete` when `round_cap` is non-zero.
+- **`mode=strict` (`verification_contract: 1`):** Follow steps 1–7 below in full.
+
 Read the task verbatim and provide an authoritative brief: exact source revision,
 decided anchors/seams, REQ/AC text, required FM/INV tests, Verify and acceptance —
 `bash "$S/spec-brief.sh" "$SPEC" T###` copies exactly that from the artifacts
