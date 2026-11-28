@@ -190,16 +190,18 @@ check_model_policy() {
       || fail "dispatch: map set but scripts/spec-dispatch.sh missing or not executable"
     while IFS=$'\t' read -r drole dcli; do
       [[ -n "$drole" ]] || continue
-      if ! command -v "$dcli" >/dev/null 2>&1; then
-        warn "dispatch: $drole -> $dcli, but the $dcli CLI is not on PATH"
+      if ! command -v "$(cli_bin "$dcli")" >/dev/null 2>&1; then
+        warn "dispatch: $drole -> $dcli, but the $(cli_bin "$dcli") CLI is not on PATH"
         continue
       fi
       case "$dcli" in
-        codex)   [[ -f "$HOME/.codex/skills/sdd-$drole/SKILL.md" ]] && pass "dispatch: $drole -> codex (adapter present)" \
-                   || warn "dispatch: $drole -> codex but ~/.codex/skills/sdd-$drole missing — run scripts/build-adapters.sh" ;;
-        copilot) [[ -f "$HOME/.copilot/agents/sdd-$drole.agent.md" ]] && pass "dispatch: $drole -> copilot (agent present)" \
-                   || warn "dispatch: $drole -> copilot but ~/.copilot/agents/sdd-$drole.agent.md missing — run scripts/build-adapters.sh" ;;
-        claude)  pass "dispatch: $drole -> claude (skills symlinked via sync.sh)" ;;
+        codex)       [[ -f "$HOME/.codex/skills/sdd-$drole/SKILL.md" ]] && pass "dispatch: $drole -> codex (adapter present)" \
+                       || warn "dispatch: $drole -> codex but ~/.codex/skills/sdd-$drole missing — run scripts/build-adapters.sh" ;;
+        copilot)     [[ -f "$HOME/.copilot/agents/sdd-$drole.agent.md" ]] && pass "dispatch: $drole -> copilot (agent present)" \
+                       || warn "dispatch: $drole -> copilot but ~/.copilot/agents/sdd-$drole.agent.md missing — run scripts/build-adapters.sh" ;;
+        antigravity) [[ -f "$HOME/.gemini/config/skills/sdd-$drole/SKILL.md" ]] && pass "dispatch: $drole -> antigravity (adapter present)" \
+                       || warn "dispatch: $drole -> antigravity but ~/.gemini/config/skills/sdd-$drole missing — run scripts/build-adapters.sh" ;;
+        claude)      pass "dispatch: $drole -> claude (skills symlinked via sync.sh)" ;;
       esac
     done <<<"$drows"
   fi
@@ -360,18 +362,36 @@ check_tool_adapters() {
   [[ -d "$HOME/.codex" ]] && have_codex=1
   [[ -d "$HOME/.copilot" ]] && have_copilot=1
 
-  # Cursor and Antigravity take one pointer skill per kit skill
-  # (build-adapters.sh); a pointer has no content to drift, only to be missing.
-  local sk skill missing
-  for sk in "cursor|$HOME/.cursor" "antigravity|$HOME/.gemini/config"; do
-    [[ -d "${sk#*|}" ]] || continue
+  # Cursor takes one pointer skill per kit skill (build-adapters.sh);
+  # Antigravity takes pointer skills plus 6 custom subagents under ~/.gemini/config/.
+  local skill missing
+  if [[ -d "$HOME/.cursor" ]]; then
     missing=0
     for skill in "$HUB_DIR"/skills/*/; do
-      [[ -f "${sk#*|}/skills/$(basename "$skill")/SKILL.md" ]] || missing=$((missing+1))
+      [[ -f "$HOME/.cursor/skills/$(basename "$skill")/SKILL.md" ]] || missing=$((missing+1))
     done
-    (( missing == 0 )) && pass "${sk%%|*}: every kit skill present" \
-      || warn "${sk%%|*}: $missing kit skill(s) missing — run scripts/build-adapters.sh"
-  done
+    (( missing == 0 )) && pass "cursor: every kit skill present" \
+      || warn "cursor: $missing kit skill(s) missing — run scripts/build-adapters.sh"
+  fi
+  if [[ -d "$HOME/.gemini/config" ]]; then
+    missing=0
+    for skill in "$HUB_DIR"/skills/*/; do
+      [[ -f "$HOME/.gemini/config/skills/$(basename "$skill")/SKILL.md" ]] || missing=$((missing+1))
+    done
+    (( missing == 0 )) && pass "antigravity: every kit skill present" \
+      || warn "antigravity: $missing kit skill(s) missing — run scripts/build-adapters.sh"
+    local ag_missing=0 ag_name
+    for ag_name in sdd-opponent sdd-reality-check sdd-security-reviewer sdd-scout sdd-test-engineer sdd-implement-hard; do
+      [[ -f "$HOME/.gemini/config/agents/$ag_name.md" ]] || ag_missing=$((ag_missing+1))
+    done
+    (( ag_missing == 0 )) && pass "antigravity: kit subagents present (6)" \
+      || warn "antigravity: $ag_missing kit subagent(s) missing — run scripts/build-adapters.sh"
+    if [[ -f "$HOME/.gemini/config/skills/sdd-implement/SKILL.md" ]]; then
+      grep -q "Antigravity adaptation" "$HOME/.gemini/config/skills/sdd-implement/SKILL.md" \
+        && pass "antigravity: delegation preamble wired" \
+        || warn "antigravity: sdd-implement adapter stale — run scripts/build-adapters.sh"
+    fi
+  fi
 
   # No Codex/Copilot on this machine = nothing to check, not 14 warnings.
   # (build-adapters.sh likewise only generates adapters when the CLI dir exists.)

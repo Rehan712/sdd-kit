@@ -238,3 +238,11 @@ usage_from_header() {
        /^#/ { sub(/^# ?/, ""); print; next }
        { exit }' "$1"
 }
+
+# cli_bin <cli> — executable name on PATH for a kit CLI identifier.
+cli_bin() {
+  case "${1:-}" in
+    antigravity) echo agy ;;
+    *) echo "${1:-}" ;;
+  esac
+}

@@ -4,8 +4,8 @@ A portable setup for **spec-driven development** (SDD): every non-trivial change
 captured as a spec, planned, decomposed into checkable tasks, implemented in an
 isolated git worktree, and blocked from shipping until **two adversarial gates**
 pass. Works across all your projects from one install, and drives Claude Code,
-Codex CLI, and Copilot CLI from the same canonical skill files. Cursor and
-Antigravity get the same skills as single-agent adapters.
+Codex CLI, Copilot CLI, and Antigravity from the same canonical skill files.
+Cursor gets the same skills as a single-agent adapter.
 
 > Spec → Plan → Tasks → Implement → Retro. Specs are the durable artifact; code is
 > what falls out.

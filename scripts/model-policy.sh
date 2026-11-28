@@ -46,13 +46,13 @@
 # names a tier, each machine's models.yml says what the tier is. A project
 # role naming a tier this machine does not define is skipped (the machine's
 # mapping stands; `check` warns). Only runtime lookups take `--project` —
-# spec-dispatch.sh and the Agent tool's `model` param; the stamped copies in
-# build/ and the Codex/Copilot adapters are machine-wide and never read it.
+# project-routing.sh/spec-dispatch.sh and the Agent tool's `model` param; the stamped copies in
+# build/ and the Codex/Copilot/Antigravity adapters are machine-wide and never read it.
 #
 # Editing (non-interactive; the wizard scripts/configure-models.sh remains the
 # interactive path). Every edit is validated BEFORE it is saved — an invalid
 # value never lands in models.yml — and then re-stamps the generated skill and
-# agent copies plus the Codex/Copilot adapters automatically, so the change is
+# agent copies plus the Codex/Copilot/Antigravity adapters automatically, so the change is
 # live everywhere without a separate apply step:
 #   model-policy.sh update <role> <model> [<effort>] [--cli <cli>] [--solo]
 #                                               # role-centric shortcut: edits the
@@ -300,7 +300,7 @@ validate_field() {
   esac
 }
 
-require_cli()   { [[ "$1" =~ ^(claude|codex|copilot)$ ]] || { echo "unknown CLI '$1' (claude|codex|copilot)" >&2; exit 2; }; }
+require_cli()   { [[ "$1" =~ ^(claude|codex|copilot|antigravity)$ ]] || { echo "unknown CLI '$1' (claude|codex|copilot|antigravity)" >&2; exit 2; }; }
 require_field() { [[ "$1" =~ ^(model|effort|sandbox|approval)$ ]] || { echo "unknown field '$1' (model|effort|sandbox|approval)" >&2; exit 2; }; }
 require_name()  { [[ "$2" =~ ^[A-Za-z0-9_-]+$ ]]         || { echo "invalid $1 name '$2' (letters, digits, '-', '_' only)" >&2; exit 2; }; }
 
@@ -373,7 +373,7 @@ emit_policy() {
       print "# generated copies + CLI adapters), or the scripts/configure-models.sh wizard."
       print ""
       print "tiers:"
-      nschema=split("claude_model claude_effort codex_model codex_effort codex_sandbox codex_approval copilot_model copilot_effort", schema, " ")
+      nschema=split("claude_model claude_effort codex_model codex_effort codex_sandbox codex_approval copilot_model copilot_effort antigravity_model antigravity_effort", schema, " ")
       for (i=1; i<=tn; i++) {
         t=torder[i]
         print "  " t ":"
@@ -564,13 +564,14 @@ case "$CMD" in
         } END { if (!n) printf "none" }')"
     fi
     echo
-    printf '%-20s %-16s %-22s %-22s %-22s\n' "ROLE" "TIER" "CLAUDE" "CODEX" "COPILOT"
+    printf '%-20s %-16s %-22s %-22s %-22s %-22s\n' "ROLE" "TIER" "CLAUDE" "CODEX" "COPILOT" "ANTIGRAVITY"
     while IFS=$'\t' read -r role tier; do
       cm="$(tier_field "$tier" claude_model)";  ce="$(tier_field "$tier" claude_effort)"
       xm="$(tier_field "$tier" codex_model)";   xe="$(tier_field "$tier" codex_effort)"
       pm="$(tier_field "$tier" copilot_model)"; pe="$(tier_field "$tier" copilot_effort)"
-      printf '%-20s %-16s %-22s %-22s %-22s\n' "$role" "$tier" \
-        "${cm:--}${ce:+ ($ce)}" "${xm:--}${xe:+ ($xe)}" "${pm:--}${pe:+ ($pe)}"
+      am="$(tier_field "$tier" antigravity_model)"; ae="$(tier_field "$tier" antigravity_effort)"
+      printf '%-20s %-16s %-22s %-22s %-22s %-22s\n' "$role" "$tier" \
+        "${cm:--}${ce:+ ($ce)}" "${xm:--}${xe:+ ($xe)}" "${pm:--}${pe:+ ($pe)}" "${am:--}${ae:+ ($ae)}"
     done < <(flatten | awk -F'\t' '$1=="role" { print $2 "\t" $3 }')
     dispatch_rows="$(flatten | awk -F'\t' '$1=="dispatch" { print "  " $2 " -> " $3 }')"
     if [[ -n "$dispatch_rows" ]]; then
@@ -598,7 +599,7 @@ case "$CMD" in
     while IFS=$'\t' read -r _ tier key val; do
       [[ -n "$tier" ]] || continue
       case "$key" in
-        claude_effort|copilot_effort)
+        claude_effort|copilot_effort|antigravity_effort)
           [[ "$val" =~ ^(low|medium|high|xhigh|max)$ ]] || fail "tier '$tier': $key '$val' not in low|medium|high|xhigh|max" ;;
         codex_effort)
           [[ "$val" =~ ^(none|minimal|low|medium|high|xhigh|ultra|max)$ ]] || fail "tier '$tier': codex_effort '$val' not in none|minimal|low|medium|high|xhigh|ultra|max" ;;
@@ -610,10 +611,22 @@ case "$CMD" in
           # Hard error: an invalid value here stamps into every generated agent
           # and Claude Code refuses to spawn them (model-not-found at launch).
           [[ "$val" =~ ^(opus|sonnet|haiku|fable|inherit|claude-[a-z0-9.-]+)$ ]] || fail "tier '$tier': claude_model '$val' is not an alias (opus|sonnet|haiku|fable|inherit) or claude-* id — agents stamped with it fail to spawn" ;;
-        codex_model|copilot_model) ;;
+        codex_model|copilot_model|antigravity_model) ;;
         *) warn "tier '$tier': unknown key '$key' (ignored)" ;;
       esac
     done < <(flatten | awk -F'\t' '$1=="tier"')
+
+    while IFS= read -r tier; do
+      [[ -n "$tier" ]] || continue
+      am="$(tier_field "$tier" antigravity_model)"
+      ae="$(tier_field "$tier" antigravity_effort)"
+      if [[ -n "$am" && -n "$ae" ]]; then
+        case "$am" in
+          *-low|*-medium|*-high|*-xhigh|*-max|gemini-pro-orchestrator*)
+            warn "tier '$tier': antigravity_model '$am' already fixes effort — omit antigravity_effort or use the base model slug (agy rejects conflicting --model + --effort)" ;;
+        esac
+      fi
+    done <<<"$tiers"
 
     for known in $KNOWN_ROLES; do
       grep -qx "$known" <<<"$roles" || warn "role '$known' not mapped — that phase/agent keeps the session default (map it: model-policy.sh set role $known <tier>)"
@@ -638,13 +651,13 @@ case "$CMD" in
         *) fail "dispatch: unknown role '$drole' (dispatchable: plan, tasks, implement, retro)" ;;
       esac
       case "$dcli" in
-        claude|codex|copilot) ;;
-        *) fail "dispatch: role '$drole' -> unknown CLI '$dcli' (claude|codex|copilot)" ;;
+        claude|codex|copilot|antigravity) ;;
+        *) fail "dispatch: role '$drole' -> unknown CLI '$dcli' (claude|codex|copilot|antigravity)" ;;
       esac
       case "$dcli" in
-        claude|codex|copilot)
-          command -v "$dcli" >/dev/null 2>&1 \
-            || warn "dispatch: '$drole' -> '$dcli' but the $dcli CLI is not on PATH on this machine" ;;
+        claude|codex|copilot|antigravity)
+          command -v "$(cli_bin "$dcli")" >/dev/null 2>&1 \
+            || warn "dispatch: '$drole' -> '$dcli' but the $(cli_bin "$dcli") CLI is not on PATH on this machine" ;;
       esac
     done < <(flatten | awk -F'\t' '$1=="dispatch"')
 
@@ -666,8 +679,8 @@ case "$CMD" in
               seen=","; duplicate=""
               IFS=, read -r -a fallback_clis <<< "$val"
               for cli in "${fallback_clis[@]}"; do
-                [[ "$cli" =~ ^(claude|codex|copilot)$ ]] \
-                  || fail "on_limit: fallback CLI '$cli' is not claude|codex|copilot"
+                [[ "$cli" =~ ^(claude|codex|copilot|antigravity)$ ]] \
+                  || fail "on_limit: fallback CLI '$cli' is not claude|codex|copilot|antigravity"
                 case "$seen" in *",$cli,"*) duplicate="$cli" ;; esac
                 seen="${seen}${cli},"
               done
@@ -749,8 +762,8 @@ case "$CMD" in
           *) echo "dispatch: unknown role '$R' (dispatchable: plan, tasks, implement, retro)" >&2; exit 2 ;;
         esac
         require_cli "$CLI"
-        command -v "$CLI" >/dev/null 2>&1 \
-          || echo "  ${YELLOW}!${RESET} the $CLI CLI is not on PATH on this machine — dispatch will fail until it is installed" >&2
+        command -v "$(cli_bin "$CLI")" >/dev/null 2>&1 \
+          || echo "  ${YELLOW}!${RESET} the $(cli_bin "$CLI") CLI is not on PATH on this machine — dispatch will fail until it is installed" >&2
         TSV="$(tsv_upsert "$TSV" dispatch "$R" "$CLI")"
         write_policy "$TSV" "dispatch: $R -> $CLI"
         ;;
@@ -832,7 +845,7 @@ case "$CMD" in
     shift  # past 'update'
     while (( $# )); do
       case "$1" in
-        --cli) shift; CLI="${1:?--cli needs claude|codex|copilot}" ;;
+        --cli) shift; CLI="${1:?--cli needs claude|codex|copilot|antigravity}" ;;
         --solo) SOLO=1 ;;
         -*) echo "unknown flag: $1" >&2; exit 2 ;;
         *) if [[ -z "$ROLE" ]]; then ROLE="$1"

@@ -27,8 +27,8 @@ is open.
 
 Every spec directory also carries **`STATUS.md`** — the living handoff record
 (phase, branch, worktree, PR, gate verdicts). Every tool reads it on entry and
-updates it on exit, so a spec can move between Claude, Codex, Copilot, and
-between sessions, without losing state.
+updates it on exit, so a spec can move between Claude, Codex, Copilot, Antigravity,
+and between sessions, without losing state.
 
 ## The two gates (both blocking, in order)
 
@@ -47,9 +47,11 @@ the gates), and on success writes `pr:` + `phase: review` into STATUS.md
 itself. Neither gate grades its own work: on Claude they run as separate
 subagents; on Codex the kit generates them as true subagents too
 (`~/.codex/agents/sdd-opponent.toml` + `sdd-reality-check.toml`, built by
-`build-adapters.sh` from the personas + models.yml); where no subagent is
-available (Copilot today, or the TOMLs not installed) the adapter runs them
-as distinct review passes. Each invocation requires a current floor and an atomic
+`build-adapters.sh` from the personas + models.yml); on Antigravity the kit
+generates them as custom subagents (`~/.gemini/config/agents/sdd-opponent.md` +
+`sdd-reality-check.md`, delegated via `invoke_subagent`); where no subagent is
+available (Copilot today, or when the generated subagents aren't installed) the
+adapter runs them as distinct review passes. Each invocation requires a current floor and an atomic
 round reservation. Rounds 1–3 are allowed per gate; round 4+ requires exact-gate,
 exact-next-round authorization with an ordered UTC timestamp in STATUS Decisions.
 A waiver permits one invocation and never softens a verdict. Check the entry

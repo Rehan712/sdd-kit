@@ -2,7 +2,7 @@
 # configure-models.sh — interactive wizard for the machine-local model policy.
 #
 # Builds models.yml: which model + reasoning effort each SDD role runs on, per
-# CLI (Claude Code, Codex CLI, Copilot CLI). Prompts only for the CLIs
+# CLI (Claude Code, Codex CLI, Copilot CLI, Antigravity CLI). Prompts only for the CLIs
 # installed on this machine and carries the defaults for the rest. Re-running
 # it reconfigures (defaults come from your current models.yml).
 #
@@ -76,14 +76,16 @@ fi
 # Defaults source: current policy if present (reconfigure), else the example.
 SRC="$POLICY"; [[ -f "$SRC" ]] || SRC="$EXAMPLE"
 
-HAVE_CODEX=0;   [[ -d "$HOME/.codex" ]]   && HAVE_CODEX=1
-HAVE_COPILOT=0; [[ -d "$HOME/.copilot" ]] && HAVE_COPILOT=1
+HAVE_CODEX=0;       [[ -d "$HOME/.codex" ]]        && HAVE_CODEX=1
+HAVE_COPILOT=0;     [[ -d "$HOME/.copilot" ]]      && HAVE_COPILOT=1
+HAVE_ANTIGRAVITY=0; [[ -d "$HOME/.gemini/config" ]] && HAVE_ANTIGRAVITY=1
 
 echo "${BOLD}SDD model policy${RESET} — which model runs each phase of the workflow."
 echo "Defaults from: ${SRC#"$KIT_DIR"/}"
-echo "CLIs: Claude Code$( ((HAVE_CODEX)) && echo ", Codex" )$( ((HAVE_COPILOT)) && echo ", Copilot" )"
-(( HAVE_CODEX ))   || echo "  ${DIM}· ~/.codex not found — keeping Codex defaults unprompted${RESET}"
-(( HAVE_COPILOT )) || echo "  ${DIM}· ~/.copilot not found — keeping Copilot defaults unprompted${RESET}"
+echo "CLIs: Claude Code$( ((HAVE_CODEX)) && echo ", Codex" )$( ((HAVE_COPILOT)) && echo ", Copilot" )$( ((HAVE_ANTIGRAVITY)) && echo ", Antigravity" )"
+(( HAVE_CODEX ))       || echo "  ${DIM}· ~/.codex not found — keeping Codex defaults unprompted${RESET}"
+(( HAVE_COPILOT ))     || echo "  ${DIM}· ~/.copilot not found — keeping Copilot defaults unprompted${RESET}"
+(( HAVE_ANTIGRAVITY )) || echo "  ${DIM}· ~/.gemini/config not found — keeping Antigravity defaults unprompted${RESET}"
 echo "Enter accepts the [default]; '-' unsets a key."
 echo
 
@@ -143,6 +145,14 @@ for tier in $("$MP" --file "$SRC" tiers); do
     m="$(src_tier "$tier" copilot model)"; e="$(src_tier "$tier" copilot effort)"
   fi
   printf '%s\tcopilot_model\t%s\n%s\tcopilot_effort\t%s\n' "$tier" "$m" "$tier" "$e" >> "$TIER_VALS"
+
+  if (( HAVE_ANTIGRAVITY )); then
+    m="$(ask "Antigravity model" "$(src_tier "$tier" antigravity model)")"
+    e="$(ask_choice "Antigravity effort" "$(src_tier "$tier" antigravity effort)" "low|medium|high|xhigh|max")"
+  else
+    m="$(src_tier "$tier" antigravity model)"; e="$(src_tier "$tier" antigravity effort)"
+  fi
+  printf '%s\tantigravity_model\t%s\n%s\tantigravity_effort\t%s\n' "$tier" "$m" "$tier" "$e" >> "$TIER_VALS"
   echo
 done
 
@@ -188,7 +198,7 @@ fi
   echo "tiers:"
   for tier in $TIERS_ORDERED; do
     echo "  $tier:"
-    for key in claude_model claude_effort codex_model codex_effort codex_sandbox codex_approval copilot_model copilot_effort; do
+    for key in claude_model claude_effort codex_model codex_effort codex_sandbox codex_approval copilot_model copilot_effort antigravity_model antigravity_effort; do
       v="$(awk -F'\t' -v t="$tier" -v k="$key" '$1==t && $2==k { print $3; exit }' "$TIER_VALS")"
       [[ -n "$v" ]] && echo "    $key: $v"
     done

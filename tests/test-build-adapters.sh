@@ -154,9 +154,10 @@ test_delegation_findings_artifact_present_and_shaped() {
   OUT="$(cat "$k")"
   assert_contains "$OUT" "Codex CLI (codex-cli 0.144" "AC-007: codex finding is version-stamped"
   assert_contains "$OUT" "Copilot CLI (1.0" "AC-008: copilot finding is version-stamped"
+  assert_contains "$OUT" "Antigravity CLI (agy 1.5" "antigravity finding is version-stamped"
   local n
   n="$(grep -c '^\*\*Finding:' "$k")"
-  assert_eq 2 "$n" "AC-007/AC-008: one Finding verdict per CLI"
+  assert_eq 3 "$n" "AC-007/AC-008: one Finding verdict per CLI"
   assert_contains "$OUT" "NOT honored" "AC-007: the codex model-pin delta is recorded, not papered over"
 }
 
@@ -243,11 +244,11 @@ test_adapters_record_their_own_cli_as_active_tool() {
 
 frontmatter_of() { awk 'NR==1 && $0=="---" {i=1; next} i && $0=="---" {exit} i' "$1"; }
 
-# Cursor and Antigravity take plain skill folders: each gets every skill, under
-# a name its loader accepts (lowercase-hyphen, equal to the folder — the
-# canonical `sdd:plan` is neither), as a pointer to the canonical file with the
-# persona-pass rules and its own CLI as the spec's holder. A machine without
-# those homes gets nothing made.
+# Cursor and Antigravity take pointer skill folders (each named after its
+# folder in lowercase-hyphen, unlike the canonical `sdd:plan`, and under
+# Antigravity's 24000-byte per-skill limit). Cursor keeps the single-agent
+# adapter; Antigravity gets its delegation preamble + custom subagents. A
+# machine without those homes gets nothing made.
 test_cursor_and_antigravity_get_plain_skills_only_where_they_exist() {
   local kit cli dir f; kit="$(stage_kit)"
   run_rc 0 run_adapters "$kit"
@@ -264,9 +265,21 @@ test_cursor_and_antigravity_get_plain_skills_only_where_they_exist() {
     assert_eq 'name: sdd-plan' "$(frontmatter_of "$f" | grep '^name:')" "$cli: skill name is not its folder name"
     OUT="$(cat "$f")"
     assert_contains "$OUT" '/.sdd/skills/sdd-plan/SKILL.md' "$cli: does not point at the canonical skill"
-    assert_contains "$OUT" 'Single-agent adaptation' "$cli: no persona-pass preamble"
     assert_contains "$OUT" 'Never skip a gate' "$cli: the gate rule is missing"
     assert_not_contains "$OUT" 'Copilot' "$cli: carries Copilot's handoff note"
+    if [[ "$cli" == cursor ]]; then
+      assert_contains "$OUT" 'Single-agent adaptation' "$cli: no persona-pass preamble"
+    else
+      assert_contains "$OUT" 'Antigravity adaptation' "$cli: no Antigravity preamble"
+      assert_contains "$OUT" 'invoke_subagent' "$cli: missing invoke_subagent delegation"
+      assert_contains "$OUT" 'sdd-opponent' "$cli: missing sdd-opponent"
+      assert_contains "$OUT" 'sdd-reality-check' "$cli: missing sdd-reality-check"
+      assert_contains "$OUT" 'sdd-implement-hard' "$cli: missing sdd-implement-hard"
+      assert_contains "$OUT" 'sdd-scout' "$cli: missing sdd-scout"
+      assert_contains "$OUT" 'sdd-security-reviewer' "$cli: missing sdd-security-reviewer"
+      assert_contains "$OUT" 'sdd-test-engineer' "$cli: missing sdd-test-engineer"
+      assert_not_contains "$OUT" 'Single-agent adaptation' "$cli: stale single-agent claim"
+    fi
     OUT="$(cat "$dir/sdd-implement/SKILL.md")"
     assert_contains "$OUT" "active_tool: $cli" "$cli sdd-implement does not record $cli"
     assert_not_contains "$OUT" 'active_tool: claude' "$cli sdd-implement records claude"
@@ -283,9 +296,109 @@ test_cursor_and_antigravity_get_plain_skills_only_where_they_exist() {
       (( $(wc -c < "$f") < 24000 )) || t_fail "$cli: ${f#"$dir"/} is over Antigravity's 24000-byte limit"
     done
   done
+  for f in "$SANDBOX/home/.gemini/config/agents"/sdd-*.md; do
+    (( $(wc -c < "$f") < 24000 )) || t_fail "antigravity: ${f##*/} is over 24000 bytes"
+  done
   # The holder those skills record is one spec-status.sh accepts.
   mkdir -p "$SANDBOX/spec"; cp "$kit/templates/status-template.md" "$SANDBOX/spec/STATUS.md"
   run_rc 0 bash "$kit/scripts/spec-status.sh" set "$SANDBOX/spec" active_tool antigravity
+}
+
+# Antigravity custom subagents: all 6 generate with explicit native tool lists
+# (read-only vs read-write), policy-derived pro/flash/inherit models, and
+# kit-marker pruning that preserves user-authored agents; without models.yml
+# they still generate at model: inherit.
+test_antigravity_subagents_policy_tools_and_prune() {
+  local kit ag_agents f fm
+  kit="$(stage_kit)"
+  mkdir -p "$SANDBOX/home/.gemini/config"
+  cat > "$kit/models.yml" <<'EOF'
+tiers:
+  reasoning:
+    antigravity_model: gemini-4-neon
+    antigravity_effort: high
+  implementation:
+    antigravity_model: gemini-4-hydrogen
+    antigravity_effort: medium
+  recon:
+    antigravity_model: gemini-4-hydrogen
+    antigravity_effort: low
+  implement-hard:
+    antigravity_model: gemini-4-carbon
+    antigravity_effort: high
+  security-reviewer:
+    antigravity_model: gemini-4-neon
+    antigravity_effort: medium
+  test-engineer:
+    antigravity_model: gemini-4-neon
+    antigravity_effort: medium
+roles:
+  opponent: reasoning
+  reality-check: reasoning
+  implement: implementation
+  explore: recon
+  implement-hard: implement-hard
+  security-reviewer: security-reviewer
+  test-engineer: test-engineer
+EOF
+  run_rc 0 run_adapters "$kit"
+  ag_agents="$SANDBOX/home/.gemini/config/agents"
+  for f in sdd-opponent sdd-reality-check sdd-security-reviewer sdd-scout; do
+    [[ -f "$ag_agents/$f.md" ]] || { t_fail "missing $ag_agents/$f.md"; continue; }
+    fm="$(frontmatter_of "$ag_agents/$f.md")"
+    assert_contains "$fm" "name: $f"
+    assert_contains "$fm" 'subagent: true'
+    assert_contains "$fm" 'mainAgent: false'
+    assert_contains "$fm" 'tools: [read_file, run_command, manage_task, search_web]'
+    assert_not_contains "$fm" 'edit_file' "$f must be read-only"
+    assert_not_contains "$fm" 'write_file' "$f must be read-only"
+  done
+  for f in sdd-test-engineer sdd-implement-hard; do
+    [[ -f "$ag_agents/$f.md" ]] || { t_fail "missing $ag_agents/$f.md"; continue; }
+    fm="$(frontmatter_of "$ag_agents/$f.md")"
+    assert_contains "$fm" 'subagent: true'
+    assert_contains "$fm" 'mainAgent: false'
+    assert_contains "$fm" 'tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]'
+  done
+  assert_contains "$(frontmatter_of "$ag_agents/sdd-scout.md")" 'model: flash'
+  assert_contains "$(frontmatter_of "$ag_agents/sdd-opponent.md")" 'model: pro'
+  assert_contains "$(frontmatter_of "$ag_agents/sdd-implement-hard.md")" 'model: pro'
+  assert_contains "$(cat "$ag_agents/sdd-opponent.md")" 'devil'
+  assert_contains "$(cat "$ag_agents/sdd-implement-hard.md")" 'escalation implementer'
+
+  # Stale kit-marked agents are pruned; user-authored ones are untouched.
+  printf -- '---\nname: sdd-mine\n---\nuser agent\n' > "$ag_agents/sdd-mine.md"
+  printf -- '---\nname: sdd-old\n---\nold kit agent\n\n<!-- Generated by sdd-kit (build-adapters.sh) -->\n' > "$ag_agents/sdd-old.md"
+  run_rc 0 run_adapters "$kit"
+  [[ ! -f "$ag_agents/sdd-old.md" ]] || t_fail 'stale kit-marked antigravity subagent survived prune'
+  [[ -f "$ag_agents/sdd-mine.md" ]] || t_fail 'user-authored antigravity subagent was deleted'
+  assert_eq 'user agent' "$(tail -1 "$ag_agents/sdd-mine.md")"
+
+  # Explicit inherit or neutral mid-tier models take precedence over tier-name defaults.
+  cat > "$kit/models.yml" <<'EOF'
+tiers:
+  reasoning:
+    antigravity_model: inherit
+    antigravity_effort: high
+  implement-hard:
+    antigravity_model: gemini-4-hydrogen
+    antigravity_effort: medium
+roles:
+  opponent: reasoning
+  implement-hard: implement-hard
+EOF
+  run_rc 0 run_adapters "$kit"
+  assert_contains "$(frontmatter_of "$ag_agents/sdd-opponent.md")" 'model: inherit' \
+    'explicit inherit model must not be overridden by reasoning tier name'
+  assert_contains "$(frontmatter_of "$ag_agents/sdd-implement-hard.md")" 'model: inherit' \
+    'explicit gemini-4-hydrogen medium must not be overridden to pro by implement-hard tier name'
+
+  # Without models.yml, all 6 still generate at model: inherit.
+  rm "$kit/models.yml"
+  run_rc 0 run_adapters "$kit"
+  for f in sdd-opponent sdd-reality-check sdd-security-reviewer sdd-scout sdd-test-engineer sdd-implement-hard; do
+    assert_contains "$(frontmatter_of "$ag_agents/$f.md")" 'model: inherit' "$f did not fall back to inherit without models.yml"
+  done
 }
 
 # The three tiers by what the work can cost: the scout (recon tier) and the
@@ -404,12 +517,16 @@ test_plan_and_tasks_run_their_design_in_a_phase_agent() {
 # own provider; without a policy there is no block and no rule.
 test_adapters_keep_a_session_on_its_own_provider() {
   local kit cli file; kit="$(stage_kit)"
-  printf 'tiers:\n  implementation:\n    codex_model: gpt-5.5\n    copilot_model: gpt-5.5\nroles:\n  implement: implementation\n' \
+  mkdir -p "$SANDBOX/home/.gemini/config"
+  printf 'tiers:\n  implementation:\n    codex_model: gpt-5.5\n    copilot_model: gpt-5.5\n    antigravity_model: gemini-4-hydrogen\nroles:\n  implement: implementation\n' \
     > "$kit/models.yml"
   run_rc 0 env HOME="$SANDBOX/home" bash "$kit/scripts/build-adapters.sh"
-  for cli in codex copilot; do
-    file="$SANDBOX/home/.codex/skills/sdd-implement/SKILL.md"
-    [[ "$cli" == codex ]] || file="$SANDBOX/home/.copilot/agents/sdd-implement.agent.md"
+  for cli in codex copilot antigravity; do
+    case "$cli" in
+      codex)       file="$SANDBOX/home/.codex/skills/sdd-implement/SKILL.md" ;;
+      copilot)     file="$SANDBOX/home/.copilot/agents/sdd-implement.agent.md" ;;
+      antigravity) file="$SANDBOX/home/.gemini/config/skills/sdd-implement/SKILL.md" ;;
+    esac
     # One line without the blockquote markers, so a re-wrapped rule reads the same.
     OUT="$(sed 's/^> *//' "$file" | tr -s '[:space:]' ' ')"
     assert_contains "$OUT" '**Stay on this provider.**' "$cli: no provider rule"
@@ -421,6 +538,8 @@ test_adapters_keep_a_session_on_its_own_provider() {
   run_rc 0 env HOME="$SANDBOX/home" bash "$kit/scripts/build-adapters.sh"
   assert_not_contains "$(cat "$SANDBOX/home/.codex/skills/sdd-implement/SKILL.md")" 'Stay on this provider' \
     'a provider rule without a model policy'
+  assert_not_contains "$(cat "$SANDBOX/home/.gemini/config/skills/sdd-implement/SKILL.md")" 'Stay on this provider' \
+    'antigravity provider rule without a model policy'
 }
 
 # The example policy is what setup.sh copies to models.yml: an active dispatch

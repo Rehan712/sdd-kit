@@ -30,7 +30,7 @@ All in `scripts/` (stable path: `~/.sdd/scripts/`):
 | `scout-guard.sh` | the read-only scout's Bash backstop — a `PreToolUse` hook (wired in `agents/sdd-scout.md`) that refuses the common writes (git writes, kit state scripts, file mutation, redirects to a file, installs, deploys); it judges only the command, so a search for those words still runs. A backstop, not a sandbox |
 | `spec-brief.sh <spec-dir> T###` | write a task's implementation brief from the artifacts — the task block, the REQ/AC text and the plan sections and FM/INV rows its *Refs:* name, verbatim — into `notes/verification/briefs/T###.md`; the invoker hands the implementer the path instead of retyping the plan (`--stdout` to print) |
 | `sync.sh` | verify/repair the per-item symlinks into Claude homes (`--check`); prunes stale links; `--remove` uninstalls them |
-| `build-adapters.sh` | regenerate the Codex, Copilot, Cursor and Antigravity adapters from the skills. Files the kit wrote are replaced: marked ones, and the unmarked adapters older kits wrote (each names SDD or `~/.sdd`). Any other file at an adapter path is preserved and reported |
+| `build-adapters.sh` | regenerate the Codex, Copilot, Cursor and Antigravity adapters (including Antigravity custom subagents under `~/.gemini/config/agents/`). Files the kit wrote are replaced: marked ones, and the unmarked adapters older kits wrote (each names SDD or `~/.sdd`). Any other file at an adapter path is preserved and reported |
 | `sdd-doctor.sh` | validate the kit, home wiring, adapters, system map, and any project's `.specify/` layout — including its optional `models.yml` overlay and `routing.md` (`--all`, `--hub-only`) |
 
 (`lib.sh` is the shared parsing library the others source — fence-bound

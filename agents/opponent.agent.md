@@ -234,7 +234,10 @@ On Claude you are a separate subagent. On **Codex** the kit generates this perso
 `sdd-opponent` subagent (`~/.codex/agents/`, built from this file + models.yml by
 `build-adapters.sh`) — the running agent DELEGATES the gate to it by name, so the review
 gets fresh context there too; when the subagent isn't installed, the running agent adopts
-this persona as a distinct review pass instead. On **Copilot** delegation isn't wired yet
+this persona as a distinct review pass instead. On **Antigravity** the kit generates
+`sdd-opponent` in `~/.gemini/config/agents/` with read-only tools and a policy-derived
+`model:` tier (`pro`/`flash`/`inherit`), invoked via `invoke_subagent` (with the same
+persona-pass fallback when absent). On **Copilot** delegation isn't wired yet
 (the handoff is proven — `knowledge/cli-subagent-delegation.md`); the persona-pass applies.
 A persona-pass is grading work its session may have written, so it must over-correct toward
 suspicion: assume the happy path lied, and find the input that proves it. Either way, a gate

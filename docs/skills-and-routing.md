@@ -64,8 +64,10 @@ file signal:
 | `apps/tv/**` | | `bigscreen-implementer` | `bigscreen-reviewer` |
 | `*` | `acme-architecture` | | |
 
-A name is a project agent (`.claude/agents/<name>.md`), a project skill
-(`.claude/skills/<name>/SKILL.md`), a kit agent or skill, or `plugin:skill`.
+A name is a project agent (`.claude/agents/<name>.md`, `.agents/agents/<name>.md`,
+or `.agents/agents/<name>/agent.md`), a project skill
+(`.claude/skills/<name>/SKILL.md` or `.agents/skills/<name>/SKILL.md`), a kit
+agent or skill, or `plugin:skill`.
 The kit asks this table before its own:
 
 - **Plan** — `/sdd:plan` loads the rows whose signal covers what the spec

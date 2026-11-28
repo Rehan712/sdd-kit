@@ -16,14 +16,15 @@
 #
 # TRUST MODEL: a dispatched run is non-interactive, so the target CLI runs
 # with auto-approved tools — Codex inside its own workspace-write sandbox,
-# Copilot with --allow-all-tools, Claude with --dangerously-skip-permissions.
+# Copilot with --allow-all-tools, Claude with --dangerously-skip-permissions,
+# Antigravity (agy) with --dangerously-skip-permissions.
 # Running this script IS the approval for that one run; the working root
 # (spec worktree for implement) bounds the blast radius. Don't dispatch specs
 # you wouldn't let an agent implement unattended.
 #
 # ACCOUNT: the run uses the target CLI's home in the caller's environment —
 # CLAUDE_CONFIG_DIR for Claude, CODEX_HOME for Codex, else that CLI's default
-# (~/.claude, ~/.codex, ~/.copilot). Nothing maps one CLI's account to
+# (~/.claude, ~/.codex, ~/.copilot, ~/.gemini/config). Nothing maps one CLI's account to
 # another's: a Codex session dispatching to Claude lands in ~/.claude unless
 # CLAUDE_CONFIG_DIR is exported. The home is printed on every run and dry-run.
 #
@@ -87,7 +88,7 @@ while (( $# )); do
     --task) shift; TASK="${1:?--task needs T###}" ;;
     --all) ALL=1 ;;
     --repo) shift; REPO_NAME="${1:?--repo needs a repo name}" ;;
-    --to) shift; TO="${1:?--to needs claude|codex|copilot}" ;;
+    --to) shift; TO="${1:?--to needs claude|codex|copilot|antigravity}" ;;
     --note) shift; NOTE="${1:?--note needs text}" ;;
     --dry-run) DRY=1 ;;
     -*) echo "unknown flag: $1" >&2; exit 2 ;;
@@ -168,8 +169,8 @@ if [[ -z "$CLI" ]]; then
   fi
 fi
 case "$CLI" in
-  claude|codex|copilot) ;;
-  *) echo "unknown CLI '$CLI' (claude|codex|copilot)" >&2; exit 2 ;;
+  claude|codex|copilot|antigravity) ;;
+  *) echo "unknown CLI '$CLI' (claude|codex|copilot|antigravity)" >&2; exit 2 ;;
 esac
 
 # The Codex home the dispatched `codex exec` will itself use: an alternate
@@ -179,15 +180,22 @@ CODEX_DIR="${CODEX_HOME:-$HOME/.codex}"
 
 # The home — so the account and its usage pool — the run lands in (ACCOUNT above).
 case "$CLI" in
-  claude)  TARGET_HOME="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ;;
-  codex)   TARGET_HOME="$CODEX_DIR" ;;
-  copilot) TARGET_HOME="$HOME/.copilot" ;;
+  claude)      TARGET_HOME="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ;;
+  codex)       TARGET_HOME="$CODEX_DIR" ;;
+  copilot)     TARGET_HOME="$HOME/.copilot" ;;
+  antigravity) TARGET_HOME="$HOME/.gemini/config" ;;
 esac
 
-command -v "$CLI" >/dev/null 2>&1 || { echo "target CLI '$CLI' is not on PATH — install/authenticate it, or drop the dispatch mapping" >&2; exit 4; }
+BIN="$(cli_bin "$CLI")"
+command -v "$BIN" >/dev/null 2>&1 || {
+  bin_note=""; [[ "$BIN" != "$CLI" ]] && bin_note=" ('$BIN')"
+  echo "target CLI '$CLI'$bin_note is not on PATH — install/authenticate it, or drop the dispatch mapping" >&2
+  exit 4
+}
 case "$CLI" in
-  codex)   [[ -f "$CODEX_DIR/skills/sdd-$ROLE/SKILL.md" ]] || { echo "codex adapter $CODEX_DIR/skills/sdd-$ROLE missing — run scripts/build-adapters.sh" >&2; exit 4; } ;;
-  copilot) [[ -f "$HOME/.copilot/agents/sdd-$ROLE.agent.md" ]] || { echo "copilot agent ~/.copilot/agents/sdd-$ROLE.agent.md missing — run scripts/build-adapters.sh" >&2; exit 4; } ;;
+  codex)       [[ -f "$CODEX_DIR/skills/sdd-$ROLE/SKILL.md" ]] || { echo "codex adapter $CODEX_DIR/skills/sdd-$ROLE missing — run scripts/build-adapters.sh" >&2; exit 4; } ;;
+  copilot)     [[ -f "$HOME/.copilot/agents/sdd-$ROLE.agent.md" ]] || { echo "copilot agent ~/.copilot/agents/sdd-$ROLE.agent.md missing — run scripts/build-adapters.sh" >&2; exit 4; } ;;
+  antigravity) [[ -f "$HOME/.gemini/config/skills/sdd-$ROLE/SKILL.md" ]] || { echo "antigravity adapter ~/.gemini/config/skills/sdd-$ROLE missing — run scripts/build-adapters.sh" >&2; exit 4; } ;;
 esac
 
 # --- resolve the working root (and worktree, for implement) -------------------
@@ -195,7 +203,7 @@ esac
 ROOT="$PROJ_ROOT"
 LIVE_SPEC="$SPEC_DIR"
 EXTRA_DIRS=()   # dirs the run must WRITE beyond its working root
-READ_DIRS=()    # read-only context (claude/copilot --add-dir; codex reads freely)
+READ_DIRS=()    # read-only context (claude/copilot/antigravity --add-dir; codex reads freely)
 
 if (( UMBRELLA )) && [[ "$ROLE" != "implement" ]]; then
   # Hub-rooted phases: the hub owns every artifact these phases write
@@ -314,6 +322,7 @@ make_prompt() {
     claude)  pointer="Invoke your sdd-$ROLE skill (the /sdd:$ROLE phase) for that spec directory."
       # --model/--effort below already pin this run (full model id): the skill's phase agent would only re-pin it to an alias.
       case "$ROLE" in plan|tasks) pointer="$pointer You are the $ROLE phase agent: the dispatcher started this session on the phase's model policy." ;; esac ;;
+    antigravity) pointer="Your instructions are your installed skill: read $HOME/.gemini/config/skills/sdd-$ROLE/SKILL.md (and the canonical hub skill it points to, ~/.sdd/skills/sdd-$ROLE/SKILL.md, in full) and execute it for that spec directory." ;;
   esac
   PROMPT="NON-INTERACTIVE DISPATCHED RUN — sent from another CLI via ~/.sdd/scripts/spec-dispatch.sh.
 Execute the SDD $ROLE phase for the spec directory: $LIVE_SPEC
@@ -369,6 +378,22 @@ build_command() {
     e="$(policy get "$ROLE" claude effort 2>/dev/null)" || e=""
     [[ -n "$m" ]] && CMD+=(--model "$m")
     [[ -n "$e" ]] && CMD+=(--effort "$e")
+    CMD+=(--add-dir "$HUB_DIR")
+    for d in ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"} ${READ_DIRS[@]+"${READ_DIRS[@]}"}; do [[ "$d" == "$HUB_DIR" ]] || CMD+=(--add-dir "$d"); done
+    ;;
+  antigravity)
+    CMD=(agy -p "$PROMPT" --dangerously-skip-permissions)
+    m="$(policy get "$ROLE" antigravity model 2>/dev/null)" || m=""
+    e="$(policy get "$ROLE" antigravity effort 2>/dev/null)" || e=""
+    [[ -n "$m" ]] && CMD+=(--model "$m")
+    # agy rejects --effort when --model already carries an effort suffix
+    # (e.g. gemini-4-neon-xhigh) or is a fixed-budget Orchestrator slug.
+    if [[ -n "$e" ]]; then
+      case "$m" in
+        *-low|*-medium|*-high|*-xhigh|*-max|gemini-pro-orchestrator*) ;;
+        *) CMD+=(--effort "$e") ;;
+      esac
+    fi
     CMD+=(--add-dir "$HUB_DIR")
     for d in ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"} ${READ_DIRS[@]+"${READ_DIRS[@]}"}; do [[ "$d" == "$HUB_DIR" ]] || CMD+=(--add-dir "$d"); done
     ;;
@@ -517,7 +542,7 @@ while :; do
     manual_park+=(-- "${ORIGINAL_ARGV[@]}")
     printf '%q ' "${manual_park[@]}"
     printf '\n'
-    for manual_cli in claude codex copilot; do
+    for manual_cli in claude codex copilot antigravity; do
       [[ "$manual_cli" == "$current_cli" ]] && continue
       printf 'manual fallback (%s): ' "$manual_cli"
       printf '%q ' "${ORIGINAL_ARGV[@]}" --to "$manual_cli"

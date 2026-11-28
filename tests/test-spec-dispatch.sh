@@ -257,4 +257,68 @@ EOF
   assert_contains "$(cat "$spec/STATUS.md")" 'ci: pending'
 }
 
+test_antigravity_dispatch_command_effort_guard_and_verification() {
+  local kit="$SANDBOX/kit" proj="$SANDBOX/proj" spec
+  spec="$proj/.specify/specs/001-demo"
+  mkdir -p "$kit" "$SANDBOX/bin" "$spec" "$SANDBOX/home/.gemini/config/skills/sdd-plan"
+  copy_kit "$KIT_DIR" "$kit" scripts || { fixture_build_failed 'antigravity dispatch kit scripts'; return 1; }
+  cat > "$kit/models.yml" <<'EOF'
+tiers:
+  reasoning:
+    antigravity_model: gemini-4-neon
+    antigravity_effort: high
+  suffixed:
+    antigravity_model: gemini-4-neon-xhigh
+    antigravity_effort: high
+  orch:
+    antigravity_model: gemini-pro-orchestrator-neon
+    antigravity_effort: high
+roles:
+  plan: reasoning
+EOF
+  printf -- '---\nspec: 001-demo\n---\n# Spec: Demo\n' > "$spec/spec.md"
+  printf -- '---\nspec: 001-demo\nplan_review: SOUND\n---\n# Status\n' > "$spec/STATUS.md"
+  : > "$SANDBOX/home/.gemini/config/skills/sdd-plan/SKILL.md"
+  printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/bin/agy"; chmod +x "$SANDBOX/bin/agy"
+
+  local flat
+  run_rc 0 env HOME="$SANDBOX/home" PATH="$SANDBOX/bin:$PATH" \
+    bash "$kit/scripts/spec-dispatch.sh" plan "$spec" --to antigravity --dry-run
+  flat="$(printf '%s' "$OUT" | tr -s ' ' ' ')"
+  assert_contains "$flat" 'dispatch: plan -> antigravity'
+  assert_contains "$flat" "home: $SANDBOX/home/.gemini/config"
+  assert_contains "$flat" 'agy -p'
+  assert_contains "$flat" '--dangerously-skip-permissions'
+  assert_contains "$flat" '--model gemini-4-neon'
+  assert_contains "$flat" '--effort high'
+
+  # Suffixed model slug + effort omits --effort so agy does not fail.
+  "$kit/scripts/model-policy.sh" --no-apply set role plan suffixed >/dev/null
+  run_rc 0 env HOME="$SANDBOX/home" PATH="$SANDBOX/bin:$PATH" \
+    bash "$kit/scripts/spec-dispatch.sh" plan "$spec" --to antigravity --dry-run
+  flat="$(printf '%s' "$OUT" | tr -s ' ' ' ')"
+  assert_contains "$flat" '--model gemini-4-neon-xhigh'
+  assert_not_contains "$flat" '--effort'
+
+  # Orchestrator model slug + effort also omits --effort.
+  "$kit/scripts/model-policy.sh" --no-apply set role plan orch >/dev/null
+  run_rc 0 env HOME="$SANDBOX/home" PATH="$SANDBOX/bin:$PATH" \
+    bash "$kit/scripts/spec-dispatch.sh" plan "$spec" --to antigravity --dry-run
+  flat="$(printf '%s' "$OUT" | tr -s ' ' ' ')"
+  assert_contains "$flat" '--model gemini-pro-orchestrator-neon'
+  assert_not_contains "$flat" '--effort'
+
+  # Live stubbed agy execution writes plan.md and passes verification.
+  cat > "$SANDBOX/bin/agy" <<EOF
+#!/bin/sh
+printf -- "---\nupdated: $(date +%Y-%m-%d)\n---\n# Plan\n" > "$spec/plan.md"
+exit 0
+EOF
+  chmod +x "$SANDBOX/bin/agy"
+  run_rc 0 env HOME="$SANDBOX/home" PATH="$SANDBOX/bin:$PATH" \
+    bash "$kit/scripts/spec-dispatch.sh" plan "$spec" --to antigravity
+  assert_contains "$OUT" "plan.md updated: $(date +%Y-%m-%d)"
+  assert_eq "antigravity" "$("$kit/scripts/spec-status.sh" get "$spec" active_tool)"
+}
+
 t_run_all
