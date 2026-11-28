@@ -151,6 +151,22 @@ Follow the protocol below, including exact-round authorization and refusal handl
 
 Use the worktree-local scripts when changing the kit itself; otherwise use the
 installed scripts. Let S be that scripts directory, SPEC the live spec path.
+Check the spec's resolved policy once at start with
+`bash "$S/spec-gate.sh" mode "$SPEC"` (`mode=fast | off | strict`):
+
+- **`mode=fast` (default for new specs):** Run each follow-up's check with
+  `bash "$S/spec-run.sh" "$SPEC" T### --from-task --summary` (zero snapshots,
+  bounded summary, mutex-locked tick) — or worker `--no-tick --summary --return`
+  plus `bash "$S/spec-gate.sh" accept`. Before re-gating, run
+  `bash "$S/spec-gate.sh" round "$SPEC" "$GATE" --ensure-floor` (single call:
+  Git-fingerprinted, cached on unchanged trees, runs full `gate_checks` before
+  Reality-Check under `first-and-rc`, writes compact `FLOOR-*/summary.txt`, and
+  reserves the round), pass `summary.txt` to the gate, and finish with
+  `round --complete`.
+- **`mode=off`:** Run `bash "$S/spec-run.sh" "$SPEC" T### --from-task --summary`
+  and skip `checkpoint`/`floor`; still track rounds when `round_cap` is non-zero.
+- **`mode=strict` (`verification_contract: 1`):** Follow steps 1–7 below in full.
+
 Read the task verbatim and provide an authoritative brief: exact source revision,
 decided anchors/seams, REQ/AC text, required FM/INV tests, Verify and acceptance —
 `bash "$S/spec-brief.sh" "$SPEC" T###` copies exactly that from the artifacts

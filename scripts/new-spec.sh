@@ -16,6 +16,7 @@
 # Usage:
 #   new-spec.sh "Add eviction policy to memory store"
 #   new-spec.sh --project /path/to/project "Title here"
+#   new-spec.sh --verification fast|off|strict "Title here"
 #   new-spec.sh --multi --repos repo-a,repo-b "Cross-repo feature title"
 #   new-spec.sh --help
 
@@ -32,11 +33,13 @@ PROJECT=""
 TITLE=""
 MULTI=0
 REPOS=""
+VERIFICATION=""
 
 while (( $# )); do
   case "$1" in
     --help|-h) usage ;;
     --project) shift; PROJECT="${1:?--project needs a path}" ;;
+    --verification) shift; VERIFICATION="${1:?--verification needs off, fast or strict}" ;;
     --multi) MULTI=1 ;;
     --repos) shift; REPOS="${1:?--repos needs a comma-separated list}" ;;
     -*) echo "unknown flag: $1" >&2; exit 2 ;;
@@ -135,12 +138,25 @@ mkdir "$dir/notes"
 touch "$dir/notes/.gitkeep"   # gate reports/evidence land here; survive commits
 # Raw run records are thousands of files naming this machine's paths.
 printf '%s\n' '# Raw verification captures hold absolute local paths; they stay on disk, never in git.' \
-  /captures/ /verification/captures/ /verification/floors/ /verification/checkpoints/ > "$dir/notes/.gitignore"
+  /captures/ /verification/captures/ /verification/floors/ /verification/checkpoints/ /verification/fast-cache/ > "$dir/notes/.gitignore"
 today=$(date +%Y-%m-%d)
 
 # Escape sed replacement metacharacters (\, &, /) so titles like
 # "A/B testing & rollout" don't break or corrupt the substitution.
 title_esc=$(printf '%s' "$TITLE" | sed -e 's/[\/&\\]/\\&/g')
+
+# Resolve verification mode for this new spec: flag > env > stack.yml > git config > fast.
+if [[ -n "$VERIFICATION" ]]; then
+  case "$VERIFICATION" in
+    off|fast|strict) ;;
+    *) echo "invalid --verification mode '$VERIFICATION' (expected off, fast or strict)" >&2; exit 2 ;;
+  esac
+else
+  VERIFICATION="$( (
+    . "$HUB_DIR/scripts/verification-lib.sh"
+    vf_default_new_spec_mode "${PROJECT:-$HUB_DIR}"
+  ) )" || exit 2
+fi
 
 # Copy templates with light placeholder substitution.
 sed -e "s/NNN-slug/$nnn-$slug/" \
@@ -148,6 +164,27 @@ sed -e "s/NNN-slug/$nnn-$slug/" \
     -e "s/<Title>/$title_esc/" \
     -e "s/YYYY-MM-DD/$today/g" \
     "$TEMPLATES/spec-template.md" > "$dir/spec.md"
+
+# Stamp resolved verification mode into spec.md frontmatter.
+awk -v vmode="$VERIFICATION" '
+  NR==1 && $0=="---" { fm=1; print; next }
+  fm && /^---[[:space:]]*$/ {
+    if (!wrote) {
+      if (vmode == "strict") print "verification_contract: 1"
+      else print "verification_mode: " vmode
+    }
+    fm=0; print; next
+  }
+  fm && /^(verification_mode|verification_contract):/ {
+    if (!wrote) {
+      if (vmode == "strict") print "verification_contract: 1"
+      else print "verification_mode: " vmode
+      wrote=1
+    }
+    next
+  }
+  { print }
+' "$dir/spec.md" > "$dir/spec.md.tmp" && mv "$dir/spec.md.tmp" "$dir/spec.md"
 
 sed -e "s/NNN-slug/$nnn-$slug/" \
     -e "s/<Spec Title>/$title_esc/" \

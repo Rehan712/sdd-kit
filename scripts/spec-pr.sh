@@ -158,13 +158,23 @@ if [[ "$opp_lc" != cleared* || "$rc_lc" != ready* ]]; then
   fi
 fi
 
-if [[ "$contract" == 1 && "$FORCE" == 0 ]]; then
-  if [[ -z "$declared_repos" && "$(git -C "$spec_dir" rev-parse --show-toplevel)" != "$workdir" ]]; then
-    echo "release: spec must be verified in $workdir" >&2; exit 4
+if [[ "$FORCE" == 0 ]]; then
+  vf_policy "$spec_dir" "$workdir" || exit 4
+  if [[ "$contract" == 1 || "$VF_POLICY_MODE" == strict ]]; then
+    if [[ -z "$declared_repos" && "$(git -C "$spec_dir" rev-parse --show-toplevel)" != "$workdir" ]]; then
+      echo "release: spec must be verified in $workdir" >&2; exit 4
+    fi
+    vf_release_check "$spec_dir" "$workdir" "$head" || exit 4
+    [[ "$(git -C "$workdir" symbolic-ref --quiet HEAD)" == "refs/heads/$branch" &&
+       "$(git -C "$workdir" rev-parse HEAD)" == "$head" ]] || { echo 'branch changed during verification' >&2; exit 4; }
+  elif [[ "$VF_POLICY_MODE" == fast ]]; then
+    if [[ -z "$declared_repos" && "$(git -C "$spec_dir" rev-parse --show-toplevel)" != "$workdir" ]]; then
+      echo "release: spec must be verified in $workdir" >&2; exit 4
+    fi
+    vf_fast_release_check "$spec_dir" "$workdir" "$head" || exit 4
+    [[ "$(git -C "$workdir" symbolic-ref --quiet HEAD)" == "refs/heads/$branch" &&
+       "$(git -C "$workdir" rev-parse HEAD)" == "$head" ]] || { echo 'branch changed during verification' >&2; exit 4; }
   fi
-  vf_release_check "$spec_dir" "$workdir" "$head" || exit 4
-  [[ "$(git -C "$workdir" symbolic-ref --quiet HEAD)" == "refs/heads/$branch" &&
-     "$(git -C "$workdir" rev-parse HEAD)" == "$head" ]] || { echo 'branch changed during verification' >&2; exit 4; }
 fi
 if (( VERIFY_HEAD )); then printf '%s\n' "$head"; exit 0; fi
 if (( FORCE )); then

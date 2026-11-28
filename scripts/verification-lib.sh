@@ -821,8 +821,21 @@ vf_config() (
       close(ENVIRON["VF_CONFIG_STAGES"])
       files[1]="commands.nul"; files[2]="reuse.nul"; files[3]="tools.nul"
       files[4]="inputs.nul"; files[5]="stages.nul"; files[6]="meta.nul"
-      files[7]="environment.nul"
-      for (i=1;i<=7;i++) printf "%s","" > (dir "/" files[i])
+      files[7]="environment.nul"; files[8]="policy.nul"
+      for (i=1;i<=8;i++) printf "%s","" > (dir "/" files[i])
+    }
+    function policy_scalar(k, raw,    v) {
+      if (raw == "") { error("missing value for " k); return "" }
+      if (substr(raw,1,1) == quote) {
+        v = scalar(raw)
+        if (!scalar_ok) return ""
+        return v
+      }
+      v = raw
+      sub(/ +#.*$/, "", v)
+      v = trim(v)
+      if (v == "") { error("missing value for " k); return "" }
+      return v
     }
     /^[ ]*(#.*)?$/ { next }
     {
@@ -839,10 +852,26 @@ vf_config() (
           context=key
           if (value ~ /^\[\]( +#.*)?$/ && key!="checkpoints") closed_list=1
           else if (value!="") error("expected block " (key=="checkpoints" ? "map" : "list") " for " key)
+        } else if (key=="verification_mode" || key=="verification_floor" ||
+                   key=="verification_rerun_tasks" || key=="verification_checkpoints" ||
+                   key=="verification_round_cap") {
+          context="policy_scalar"
+          pval=policy_scalar(key, value)
+          if (pval != "") {
+            if (key=="verification_mode" && pval !~ /^(off|fast|strict)$/) error("invalid verification_mode (expected off, fast or strict): " pval)
+            else if (key=="verification_floor" && pval !~ /^(off|first-and-rc|before-gates)$/) error("invalid verification_floor (expected off, first-and-rc or before-gates): " pval)
+            else if (key=="verification_rerun_tasks" && pval !~ /^(true|false)$/) error("invalid verification_rerun_tasks (expected true or false): " pval)
+            else if (key=="verification_checkpoints" && pval !~ /^(off|configured|strict)$/) error("invalid verification_checkpoints (expected off, configured or strict): " pval)
+            else if (key=="verification_round_cap") {
+              if (pval !~ /^[0-9]{1,9}$/) error("invalid verification_round_cap (expected non-negative integer): " pval)
+              else { emit("policy.nul", key); emit("policy.nul", sprintf("%d", pval + 0)) }
+            } else { emit("policy.nul", key); emit("policy.nul", pval) }
+          }
         } else if (key ~ /^(gate_|checkpoint|reuse_|verification_)/) error("unknown verification key " key)
         next
       }
       if (context=="") next
+      if (context=="policy_scalar") { error("scalar verification key cannot have nested entries"); next }
       if (closed_list) { error("entries after an inline empty list"); next }
       if (context=="checkpoints" && $0 ~ /^  [^ ]/ && $0 !~ /^  -/) {
         line=substr($0,3)
@@ -881,7 +910,7 @@ vf_config() (
       emit("meta.nul","version"); emit("meta.nul","1")
       emit("meta.nul","gate_count"); emit("meta.nul",gate_count+0)
       emit("meta.nul","stage_validation"); emit("meta.nul",stage_count ? "checked" : "deferred")
-      for (i=1;i<=7;i++) if (close(dir "/" files[i])!=0) errors++
+      for (i=1;i<=8;i++) if (close(dir "/" files[i])!=0) errors++
       exit errors ? 1 : 0
     }
   ' "$input" || return 1
@@ -889,10 +918,11 @@ vf_config() (
   mv "$tmp" "$output"
 )
 
-# Shared analyzer/doctor policy. Legacy gaps warn; explicit v1 gaps fail.
+# Shared analyzer/doctor policy. Legacy gaps warn; explicit v1/strict gaps fail.
 vf_project_config() (
   [[ "$#" -eq 3 ]] || return 2
   local spec_dir="$1" mode="$2" stack="$3" tmp tasks_file="" rc=0 key value count=0 contract declared
+  local fm_mode="" stack_mode="" stack_floor="" effective_mode="" effective_floor="" pkey pval pcount
   tmp="$(mktemp -d)" || return 1
   trap 'rm -rf "$tmp"' EXIT
   contract="$(vf_fm_value "$spec_dir/spec.md" verification_contract)" || return 1
@@ -901,6 +931,21 @@ vf_project_config() (
     printf 'error: %s/spec.md:1: unsupported or duplicate verification_contract %s\n' "$spec_dir" "$contract" >&2
     return 1
   fi
+  for pkey in verification_mode verification_floor verification_rerun_tasks verification_checkpoints verification_round_cap; do
+    pcount="$(vf_fm_count "$spec_dir/spec.md" "$pkey")" || return 1
+    if [[ "$pcount" -gt 1 ]]; then
+      printf 'error: %s/spec.md:1: duplicate %s\n' "$spec_dir" "$pkey" >&2
+      return 1
+    elif [[ "$pcount" -eq 1 ]]; then
+      pval="$(vf_fm_value "$spec_dir/spec.md" "$pkey")" || return 1
+      vf_policy_validate "${pkey#verification_}" "$pval" >/dev/null || {
+        printf 'error: %s/spec.md:1: invalid %s %s\n' "$spec_dir" "$pkey" "${pval:-<empty>}" >&2
+        return 1
+      }
+      [[ "$pkey" != verification_mode ]] || fm_mode="$pval"
+      [[ "$pkey" != verification_floor ]] || effective_floor="$pval"
+    fi
+  done
   # Project checkpoints target the active v1 decomposition. Shipped legacy
   # specs may have different stages; do not retrofit their task inventories.
   [[ "$mode" == plan || "$declared" -eq 0 ]] || tasks_file="$spec_dir/tasks.md"
@@ -908,13 +953,28 @@ vf_project_config() (
   while IFS= read -r -d '' key && IFS= read -r -d '' value; do
     [[ "$key" != gate_count ]] || count="$value"
   done < "$tmp/catalog/meta.nul"
-  if [[ "$declared" -eq 0 && -s "$tmp/catalog/stages.nul" ]]; then
+  while IFS= read -r -d '' key && IFS= read -r -d '' value; do
+    [[ "$key" != verification_mode ]] || stack_mode="$value"
+    [[ "$key" != verification_floor ]] || stack_floor="$value"
+  done < "$tmp/catalog/policy.nul"
+  if [[ -n "$fm_mode" ]]; then effective_mode="$fm_mode"
+  elif [[ "$contract" == 1 ]]; then effective_mode=strict
+  elif [[ -n "$stack_mode" ]]; then effective_mode="$stack_mode"
+  fi
+  if [[ -z "$effective_floor" && -n "$stack_floor" ]]; then effective_floor="$stack_floor"; fi
+  if [[ "$declared" -eq 0 && -z "$effective_mode" && -s "$tmp/catalog/stages.nul" ]]; then
     printf 'warning: %s:1: legacy checkpoint bindings are undeclared; stage membership deferred\n' "$stack" >&2
   fi
   if [[ "$count" -eq 0 ]]; then
-    if [[ "$contract" == 1 ]]; then
+    if [[ "$effective_mode" == strict ]]; then
       printf 'error: %s:1: verification_contract 1 requires nonempty gate_checks\n' "$stack" >&2
       rc=1
+    elif [[ "$effective_mode" == fast ]]; then
+      if [[ "${effective_floor:-first-and-rc}" != off ]]; then
+        printf 'warning: %s:1: fast verification has no gate_checks; floor will run static checkers only\n' "$stack" >&2
+      fi
+    elif [[ "$effective_mode" == off ]]; then
+      :
     else
       printf 'warning: %s:1: legacy configuration has no gate_checks; no automatic floor clearance\n' "$stack" >&2
     fi
@@ -1043,6 +1103,174 @@ vf_contract() {
     *) printf 'unsupported verification contract: declared %s times\n' "$count" >&2; return 3;;
   esac
 }
+
+# Validate and normalize one verification policy key/value. Fails closed (3).
+vf_policy_validate() { # <mode|floor|rerun_tasks|checkpoints|round_cap> <value>
+  local key="$1" val="$2"
+  case "$key" in
+    mode)
+      case "$val" in off|fast|strict) printf '%s\n' "$val"; return 0;; esac
+      printf 'invalid verification_mode: %s (expected off, fast or strict)\n' "${val:-<empty>}" >&2; return 3;;
+    floor)
+      case "$val" in off|first-and-rc|before-gates) printf '%s\n' "$val"; return 0;; esac
+      printf 'invalid verification_floor: %s (expected off, first-and-rc or before-gates)\n' "${val:-<empty>}" >&2; return 3;;
+    rerun_tasks)
+      case "$val" in true|false) printf '%s\n' "$val"; return 0;; esac
+      printf 'invalid verification_rerun_tasks: %s (expected true or false)\n' "${val:-<empty>}" >&2; return 3;;
+    checkpoints)
+      case "$val" in off|configured|strict) printf '%s\n' "$val"; return 0;; esac
+      printf 'invalid verification_checkpoints: %s (expected off, configured or strict)\n' "${val:-<empty>}" >&2; return 3;;
+    round_cap)
+      if [[ "$val" =~ ^[0-9]{1,9}$ ]]; then printf '%d\n' "$((10#$val))"; return 0; fi
+      printf 'invalid verification_round_cap: %s (expected non-negative integer)\n' "${val:-<empty>}" >&2; return 3;;
+    *) printf 'unknown verification policy key: %s\n' "$key" >&2; return 2;;
+  esac
+}
+
+vf_policy_git_get() { # <repo-or-empty> <git-key> <local-only:0|1>
+  local val='' rc=0
+  if [[ -n "$1" ]]; then
+    if [[ "$3" == 1 ]]; then val="$(vf_git -C "$1" config --local --get "$2" 2>/dev/null)" || rc=$?
+    else val="$(vf_git -C "$1" config --get "$2" 2>/dev/null)" || rc=$?; fi
+  elif [[ "$3" != 1 ]]; then
+    val="$(vf_git config --global --get "$2" 2>/dev/null)" || rc=$?
+  else
+    return 0
+  fi
+  if (( rc == 0 )); then printf '%s\n' "$val"; return 0; fi
+  if (( rc == 1 )); then return 0; fi
+  return 3
+}
+
+# Resolve effective verification policy for <spec-dir> [repo-root].
+# Precedence: env SDD_VERIFICATION_* > spec.md frontmatter > stack.yml > git config > defaults.
+# Sets VF_POLICY_MODE, VF_POLICY_FLOOR, VF_POLICY_RERUN_TASKS, VF_POLICY_CHECKPOINTS,
+# VF_POLICY_ROUND_CAP and VF_POLICY_CONTRACT.
+vf_policy() { # <spec-dir> [repo-root]
+  local spec="$1" repo="${2:-}" stack="" tmp="" git_root="" local_only=0
+  local fm_mode="" fm_floor="" fm_rerun="" fm_cp="" fm_cap=""
+  local st_mode="" st_floor="" st_rerun="" st_cp="" st_cap=""
+  local val="" key="" pcount=""
+  VF_POLICY_MODE="" VF_POLICY_FLOOR="" VF_POLICY_RERUN_TASKS=""
+  VF_POLICY_CHECKPOINTS="" VF_POLICY_ROUND_CAP="" VF_POLICY_CONTRACT="" VF_POLICY_EXPLICIT=0
+  if [[ -f "$spec/spec.md" ]]; then
+    VF_POLICY_CONTRACT="$(vf_contract "$spec/spec.md")" || return 3
+    for key in mode floor rerun_tasks checkpoints round_cap; do
+      pcount="$(vf_fm_count "$spec/spec.md" "verification_$key")" || return 3
+      if [[ "$pcount" -gt 1 ]]; then
+        printf 'duplicate verification_%s in %s/spec.md\n' "$key" "$spec" >&2; return 3
+      elif [[ "$pcount" -eq 1 ]]; then
+        val="$(vf_fm_value "$spec/spec.md" "verification_$key")" || return 3
+        val="$(vf_policy_validate "$key" "$val")" || return 3
+        case "$key" in
+          mode) fm_mode="$val";; floor) fm_floor="$val";; rerun_tasks) fm_rerun="$val";;
+          checkpoints) fm_cp="$val";; round_cap) fm_cap="$val";;
+        esac
+      fi
+    done
+  fi
+  if [[ -z "$repo" ]]; then
+    git_root="$(vf_git -C "$spec" rev-parse --show-toplevel 2>/dev/null || true)"
+    if [[ -n "$git_root" && -d "$git_root" ]]; then repo="$(cd "$git_root" && pwd -P)"
+    elif [[ -f "$spec/../../stack.yml" ]]; then repo="$(cd "$spec/../../.." && pwd -P)"; fi
+  else
+    git_root="$(vf_git -C "$repo" rev-parse --show-toplevel 2>/dev/null || true)"
+  fi
+  if [[ -n "$repo" && -f "$repo/.specify/stack.yml" ]]; then
+    stack="$repo/.specify/stack.yml"
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/vf-policy.XXXXXX")" || return 3
+    if ! vf_config "$stack" "" "$tmp/cfg"; then rm -rf "$tmp"; return 3; fi
+    while IFS= read -r -d '' key && IFS= read -r -d '' val; do
+      case "$key" in
+        verification_mode) st_mode="$val";;
+        verification_floor) st_floor="$val";;
+        verification_rerun_tasks) st_rerun="$val";;
+        verification_checkpoints) st_cp="$val";;
+        verification_round_cap) st_cap="$val";;
+      esac
+    done < "$tmp/cfg/policy.nul"
+    rm -rf "$tmp"
+  fi
+  # Strict contract specs do not inherit global ~/.gitconfig overrides so user
+  # defaults never silently relax a strict spec or break strict fixtures.
+  [[ "$VF_POLICY_CONTRACT" == 1 ]] && local_only=1
+  if [[ -n "${SDD_VERIFICATION_MODE:-}" ]]; then
+    VF_POLICY_MODE="$(vf_policy_validate mode "$SDD_VERIFICATION_MODE")" || return 3
+    VF_POLICY_EXPLICIT=1
+  elif [[ -n "$fm_mode" ]]; then VF_POLICY_MODE="$fm_mode"; VF_POLICY_EXPLICIT=1
+  elif [[ "$VF_POLICY_CONTRACT" == 1 ]]; then VF_POLICY_MODE=strict; VF_POLICY_EXPLICIT=1
+  elif [[ -n "$st_mode" ]]; then VF_POLICY_MODE="$st_mode"; VF_POLICY_EXPLICIT=1
+  else
+    if [[ -n "$git_root" ]]; then
+      val="$(vf_policy_git_get "$git_root" sdd.verificationMode 1)" || return 3
+      if [[ -n "$val" ]]; then VF_POLICY_MODE="$(vf_policy_validate mode "$val")" || return 3; VF_POLICY_EXPLICIT=1; fi
+    fi
+    [[ -n "$VF_POLICY_MODE" ]] || VF_POLICY_MODE=off
+  fi
+  # Sub-policy resolution: env > spec frontmatter > stack.yml > git config > mode default.
+  if [[ -n "${SDD_VERIFICATION_FLOOR:-}" ]]; then VF_POLICY_FLOOR="$(vf_policy_validate floor "$SDD_VERIFICATION_FLOOR")" || return 3
+  elif [[ -n "$fm_floor" ]]; then VF_POLICY_FLOOR="$fm_floor"
+  elif [[ -n "$st_floor" ]]; then VF_POLICY_FLOOR="$st_floor"
+  else
+    val=''
+    if [[ -n "$git_root" ]]; then val="$(vf_policy_git_get "$git_root" sdd.verificationFloor "$local_only")" || return 3; fi
+    if [[ -n "$val" ]]; then VF_POLICY_FLOOR="$(vf_policy_validate floor "$val")" || return 3
+    else case "$VF_POLICY_MODE" in strict) VF_POLICY_FLOOR='before-gates';; fast) VF_POLICY_FLOOR='first-and-rc';; off) VF_POLICY_FLOOR=off;; esac; fi
+  fi
+  if [[ -n "${SDD_VERIFICATION_RERUN_TASKS:-}" ]]; then VF_POLICY_RERUN_TASKS="$(vf_policy_validate rerun_tasks "$SDD_VERIFICATION_RERUN_TASKS")" || return 3
+  elif [[ -n "$fm_rerun" ]]; then VF_POLICY_RERUN_TASKS="$fm_rerun"
+  elif [[ -n "$st_rerun" ]]; then VF_POLICY_RERUN_TASKS="$st_rerun"
+  else
+    val=''
+    if [[ -n "$git_root" ]]; then val="$(vf_policy_git_get "$git_root" sdd.verificationRerunTasks "$local_only")" || return 3; fi
+    if [[ -n "$val" ]]; then VF_POLICY_RERUN_TASKS="$(vf_policy_validate rerun_tasks "$val")" || return 3
+    else case "$VF_POLICY_MODE" in strict) VF_POLICY_RERUN_TASKS=true;; *) VF_POLICY_RERUN_TASKS=false;; esac; fi
+  fi
+  if [[ -n "${SDD_VERIFICATION_CHECKPOINTS:-}" ]]; then VF_POLICY_CHECKPOINTS="$(vf_policy_validate checkpoints "$SDD_VERIFICATION_CHECKPOINTS")" || return 3
+  elif [[ -n "$fm_cp" ]]; then VF_POLICY_CHECKPOINTS="$fm_cp"
+  elif [[ -n "$st_cp" ]]; then VF_POLICY_CHECKPOINTS="$st_cp"
+  else
+    val=''
+    if [[ -n "$git_root" ]]; then val="$(vf_policy_git_get "$git_root" sdd.verificationCheckpoints "$local_only")" || return 3; fi
+    if [[ -n "$val" ]]; then VF_POLICY_CHECKPOINTS="$(vf_policy_validate checkpoints "$val")" || return 3
+    else case "$VF_POLICY_MODE" in strict) VF_POLICY_CHECKPOINTS=strict;; *) VF_POLICY_CHECKPOINTS=off;; esac; fi
+  fi
+  if [[ -n "${SDD_VERIFICATION_ROUND_CAP:-}" ]]; then VF_POLICY_ROUND_CAP="$(vf_policy_validate round_cap "$SDD_VERIFICATION_ROUND_CAP")" || return 3
+  elif [[ -n "$fm_cap" ]]; then VF_POLICY_ROUND_CAP="$fm_cap"
+  elif [[ -n "$st_cap" ]]; then VF_POLICY_ROUND_CAP="$st_cap"
+  else
+    val=''
+    if [[ -n "$git_root" ]]; then val="$(vf_policy_git_get "$git_root" sdd.verificationRoundCap "$local_only")" || return 3; fi
+    if [[ -n "$val" ]]; then VF_POLICY_ROUND_CAP="$(vf_policy_validate round_cap "$val")" || return 3
+    else VF_POLICY_ROUND_CAP=3; fi
+  fi
+}
+
+# Default verification mode stamped into newly created specs (new-spec.sh).
+# Precedence: env SDD_VERIFICATION_MODE > project stack.yml > git config > fast.
+vf_default_new_spec_mode() ( # [project-dir]
+  local proj="${1:-}" val="" key="" tmp=""
+  if [[ -n "${SDD_VERIFICATION_MODE:-}" ]]; then
+    vf_policy_validate mode "$SDD_VERIFICATION_MODE"; return $?
+  fi
+  if [[ -n "$proj" && -f "$proj/.specify/stack.yml" ]]; then
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/vf-defmode.XXXXXX")" || return 3
+    trap 'rm -rf "$tmp"' EXIT
+    vf_config "$proj/.specify/stack.yml" "" "$tmp/cfg" || return 3
+    while IFS= read -r -d '' key && IFS= read -r -d '' val; do
+      if [[ "$key" == verification_mode ]]; then printf '%s\n' "$val"; return 0; fi
+    done < "$tmp/cfg/policy.nul"
+  fi
+  val="$(vf_policy_git_get "$proj" sdd.verificationMode 0)" || return 3
+  if [[ -n "$val" ]]; then vf_policy_validate mode "$val"; return $?; fi
+  printf 'fast\n'
+)
+
+vf_gate_mode_show() ( # <spec-dir>
+  vf_policy "$1" || return $?
+  printf 'mode=%s floor=%s rerun_tasks=%s checkpoints=%s round_cap=%s\n' \
+    "$VF_POLICY_MODE" "$VF_POLICY_FLOOR" "$VF_POLICY_RERUN_TASKS" "$VF_POLICY_CHECKPOINTS" "$VF_POLICY_ROUND_CAP"
+)
 # vf_ids <ERE> <file|-> -> every distinct match, one per line, sorted. No match
 # is an empty result; a file grep cannot read is status 3. For grep the locale
 # pin is the repair (its decoding failure never shows in its status: it stops
@@ -2129,11 +2357,20 @@ vf_reports() (
 
 vf_tally() (
   local spec="$1" tmp gate v f=() rounds blockers=0 minors=0 unclassified=0 locations=0 downgrades=0
+  vf_policy "$spec" || return 3
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/vf-tally.XXXXXX")" || return 3
   trap 'rm -rf "$tmp"' EXIT
   : > "$tmp/classes"
   for gate in opponent reality-check; do
-    vf_reports "$spec/notes/$gate.md" "$gate" "$tmp/report" "$spec" || return 3
+    if [[ "$VF_POLICY_EXPLICIT" == 1 && "$VF_POLICY_MODE" != strict ]]; then
+      if ! vf_reports "$spec/notes/$gate.md" "$gate" "$tmp/report" "$spec" 2>/dev/null; then
+        vf_fast_round_history "$spec" "$gate" || return 3
+        printf '%s rounds=%s\n' "$gate" "$VF_ROUND_LAST"
+        continue
+      fi
+    else
+      vf_reports "$spec/notes/$gate.md" "$gate" "$tmp/report" "$spec" || return 3
+    fi
     rounds=0
     while IFS= read -r -d '' v; do
       f+=("$v"); (( ${#f[@]} == 12 )) || continue
@@ -2177,7 +2414,7 @@ vf_tally() (
 
 # Writers initialize once at their entry point. Never trust inherited lock state.
 vf_writer_init() {
-  VF_LOCK_PATH='' VF_LOCK_TOKEN='' VF_STAGING='' VF_GATE_STAGING=''
+  VF_LOCK_PATH='' VF_LOCK_TOKEN='' VF_FAST_LOCK_PATH='' VF_FAST_LOCK_TOKEN='' VF_STAGING='' VF_GATE_STAGING=''
   trap 'vf_writer_cleanup' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
@@ -2189,6 +2426,7 @@ vf_writer_cleanup() {
     rm -rf "$VF_STAGING"
   fi
   vf_unlock
+  if declare -F vf_fast_unlock >/dev/null 2>&1; then vf_fast_unlock; fi
 }
 vf_lock() {
   local spec="$1" path token
@@ -2462,7 +2700,30 @@ vf_source_paths() ( # <repo root> <output>
   [[ "$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" -ef "$1" ]] || {
     echo 'verification inputs: Git worktree root required' >&2; return 3;
   }
-  git -C "$1" ls-files --cached --others --exclude-standard -z > "$2" || return 3
+  vf_ls_files "$1" --cached --others --exclude-standard > "$2" || return 3
+)
+# git ls-files -z over a worktree root, with every spec's run ledgers
+# (vf_run_ledger_path) left out by git. Read in bash, they cost each snapshot
+# five passes over every record of every spec: 17,000 of a project's 17,800
+# tracked files by its second spec, nine seconds a snapshot, and a checkpoint
+# takes one to three per completed task. Git cannot say "all of
+# notes/verification but reports/", so the loop spells every directory name
+# that is not `reports`. A file directly in notes/verification stays listed:
+# the pattern that drops it, verification/*, also names the directory
+# `reports`, and walking untracked files git then leaves out the reports
+# inside it. The callers still apply vf_run_ledger_path, which stays the
+# rule; this only shortens the list.
+vf_ls_files() ( # <repo root> <ls-files option>...
+  local repo="$1" v=':(top,glob,exclude).specify/specs/*/notes' w=reports i ex; shift
+  vf_git_local_unset || return 3
+  # Any of these would change how the pathspecs below are read.
+  unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+  ex=("$v/captures/**" "$v/verification/$w?*/**")
+  for ((i=0;i<${#w};i++)); do
+    ex+=("$v/verification/${w:0:i}[!${w:i:1}]*/**")
+    (( i == 0 )) || ex+=("$v/verification/${w:0:i}/**")
+  done
+  git -C "$repo" ls-files "$@" -z -- "${ex[@]}"
 )
 
 # Git's repository-local environment: the names `git rev-parse
@@ -2507,7 +2768,7 @@ vf_snapshot() (
   # for the list once per snapshot, not once per entry.
   (
     vf_git_local_unset || exit 3
-    git -C "$repo" ls-files --stage -z > "$tmp/index" || exit 3
+    vf_ls_files "$repo" --stage > "$tmp/index" || exit 3
     # An index blob is not read when the working file is that blob. Git names
     # the file's raw bytes (no filters) before and after they are hashed, and
     # an equal object name is equal bytes, so a file that changed in between
@@ -2538,8 +2799,8 @@ vf_snapshot() (
         vf_semantic_file "$path" "$tmp/blob" "$tmp/semantic" || exit 3
         VF_BULK_DIGEST="$(vf_hash "$tmp/semantic")" || exit 3
       fi
-      printf '%s\0' index "$path" "$mode" "$stage" "$VF_BULK_DIGEST" '' >> "$tmp/inputs"
-    done < "$tmp/index"
+      printf '%s\0' index "$path" "$mode" "$stage" "$VF_BULK_DIGEST" ''
+    done < "$tmp/index" >> "$tmp/inputs"
   ) || return 3
   vf_source_paths "$repo" "$tmp/paths" || return 3
   vf_bulk_names "$repo" "$tmp/paths" "$own" "$fold" "$tmp/path-names"
@@ -2648,7 +2909,7 @@ vf_snapshot() (
     [[ -f "$resolved" && -x "$resolved" ]] || { echo "verification tool is not an executable file: $tool" >&2; return 3; }
     printf '%s\0' tool "$tool" "$resolved" "$(vf_hash "$resolved")" '' '' >> "$tmp/inputs"
   done < "$tmp/tools"
-  for tool in lib.sh verification-lib.sh spec-run.sh spec-task.sh spec-gate.sh sdd-analyze.sh spec-graph.sh spec-ac-coverage.sh spec-evidence.sh; do
+  for tool in lib.sh verification-lib.sh verification-fast.sh spec-run.sh spec-task.sh spec-gate.sh sdd-analyze.sh spec-graph.sh spec-ac-coverage.sh spec-evidence.sh; do
     resolved="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/$tool"
     [[ -f "$resolved" ]] || { echo "verification harness missing: $tool" >&2; return 3; }
     printf '%s\0' harness "$resolved" "$(vf_hash "$resolved")" '' '' '' >> "$tmp/inputs"
@@ -2853,7 +3114,7 @@ vf_capture() { # spec binding cwd policy display -- argv...
 vf_capture_check() (
   local spec="$1" id="$2" manifest="$3" predicate="$4" dir key v exit_code before after seq check shell_path repo cwd policy ledger f oseq
   [[ "$id" =~ ^CAP-[1-9][0-9]*-[A-Za-z0-9]+$ ]] || { echo 'capture integrity: invalid capture ID' >&2; return 3; }
-  case "$predicate" in integrity|current|current-digest|reuse|output-bytes) ;; *) return 2;; esac
+  case "$predicate" in integrity|current|current-digest|reuse|reuse-digest|output-bytes) ;; *) return 2;; esac
   dir="$spec/notes/captures/$id"
   local version=2
   if [[ -e "$dir/bindings.sha256" || -L "$dir/bindings.sha256" ]]; then
@@ -2902,11 +3163,11 @@ vf_capture_check() (
   [[ "$exit_code" == 0 ]] || { echo "capture failed: exit $exit_code" >&2; return 3; }
   [[ "$before" == "$after" ]] || { echo 'capture stale: inputs changed during execution' >&2; return 3; }
   local expected
-  if [[ "$predicate" == current-digest ]]; then expected="$manifest"
+  if [[ "$predicate" == current-digest || "$predicate" == reuse-digest ]]; then expected="$manifest"
   elif [[ -f "$manifest" ]]; then expected="$(vf_hash "$manifest")" || return 3
   else expected=''; fi
   [[ "$expected" =~ ^[a-f0-9]{64}$ && "$before" == "$expected" ]] || { echo 'capture stale: current inputs changed; refresh verification' >&2; return 3; }
-  [[ "$predicate" != reuse || "$policy" == local ]] || { echo 'capture freshness: unknown/external/time policy requires execution' >&2; return 3; }
+  [[ ( "$predicate" != reuse && "$predicate" != reuse-digest ) || "$policy" == local ]] || { echo 'capture freshness: unknown/external/time policy requires execution' >&2; return 3; }
   [[ -f "$shell_path" ]] || return 3
   v="$( { cat "$dir/argv.nul"; printf '%s\0' "$shell_path" "$(vf_hash "$shell_path")" "$repo" "$cwd" "$policy"; } | vf_hash /dev/stdin)"
   [[ "$check" == "$v" ]] || { echo 'capture stale: command/shell/cwd identity changed' >&2; return 3; }
@@ -3005,7 +3266,8 @@ vf_task_current() (
 )
 
 vf_evidence_current() (
-  local spec="$1" repo tmp task state stage subject i n=0 repos=()
+  local spec="$1" repo tmp task state stage subject i n=0 repos=() receipt found=0
+  vf_policy "$spec" || return 3
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/vf-evidence.XXXXXX")" || return 3
   trap 'rm -rf "$tmp"' EXIT
   vf_binding_snapshot "$spec" "$tmp/bindings" || return 3
@@ -3020,6 +3282,18 @@ vf_evidence_current() (
     # Only exempt true administrative tasks absent from the typed catalog.
     vf_task_info "$tmp/bindings" "$task" >/dev/null 2>&1 || continue
     repo="$(vf_gate_task_repo "$spec" "$task" "$tmp/roots")" || return 3
+    if [[ "$VF_POLICY_RERUN_TASKS" == false ]]; then
+      vf_locators_exist "$tmp/bindings" "$task" "$repo" || return 3
+      found=0
+      for receipt in "$spec/notes/verification/accepted/$task"/ACC-*; do
+        [[ -f "$receipt/COMMITTED" ]] || continue
+        vf_integrity "$receipt" meta.nul return.txt tasks.after digests.nul || return 3
+        [[ "$(cat "$receipt/COMMITTED")" == "$(vf_hash "$receipt/COMPLETE")" ]] || return 3
+        found=1
+      done
+      (( found )) || { echo "current evidence missing: $task has no committed acceptance receipt" >&2; return 3; }
+      continue
+    fi
     # One snapshot per repository, not one per task: the pass after the loop
     # refuses a source that moved while the tasks were being checked.
     for ((i=0; i<n; i++)); do [[ "${repos[i]}" != "$repo" ]] || break; done
@@ -3348,12 +3622,15 @@ VF_REUSE_ENABLED=1
 vf_gate_execute() { # spec catalog repo policy commands-file kind per-root-digests -- argv...
   local spec="$1" catalog="$2" repo="$3" policy="$4" records="$5" kind="$6" roots_digest="$7"; shift 7
   [[ "$1" == -- ]] || return 2; shift
-  local tmp dir cap='' cached=0 rc=0 argv expected observed
+  local tmp dir cap='' cached=0 rc=0 argv expected
   expected="$(vf_gate_repo_digest "$roots_digest" "$repo")" || return 3
   tmp="$(mktemp -d "${records%/*}/execute.XXXXXX")" || return 3
   printf '%s\0' "$@" > "$tmp/argv"
   # Reuse only exact argv + cwd + inputs and explicit local policy. Captures
   # made in this invocation can serve duplicate commands after current checks.
+  # The enclosing floor/checkpoint checks boundary snapshots before and after
+  # all commands, so reuse validates against the precomputed repo digest
+  # directly instead of taking an extra full repository snapshot per cache hit.
   if [[ "$policy" == local ]]; then
     for dir in "$spec"/notes/captures/CAP-*; do
       [[ -d "$dir" ]] || continue
@@ -3361,11 +3638,7 @@ vf_gate_execute() { # spec catalog repo policy commands-file kind per-root-diges
       if (( ! VF_REUSE_ENABLED )); then
         grep -Fx "${dir##*/}" "$VF_GATE_FRESH" >/dev/null || continue
       fi
-      if [[ ! -f "$tmp/inputs" ]]; then
-        observed="$(vf_snapshot "$spec" "$repo" "$repo" "$tmp/inputs")" || { rm -rf "$tmp"; return 3; }
-        [[ "$observed" == "$expected" ]] || { echo 'gate inputs changed before reuse' >&2; rm -rf "$tmp"; return 3; }
-      fi
-      if vf_capture_check "$spec" "${dir##*/}" "$tmp/inputs" reuse >/dev/null 2>&1; then cap="${dir##*/}"; cached=1; fi
+      if vf_capture_check "$spec" "${dir##*/}" "$expected" reuse-digest >/dev/null 2>&1; then cap="${dir##*/}"; cached=1; fi
     done
   fi
   if [[ -z "$cap" ]]; then
@@ -3378,8 +3651,11 @@ vf_gate_execute() { # spec catalog repo policy commands-file kind per-root-diges
   printf -v argv '%s ' "$@"
   printf '%s\0' "$kind" "$repo" "$repo" "$argv" "$cap" "$cached" >> "$records"
   if (( rc )); then vf_summary "$spec/notes/captures/$cap" failure; rm -rf "$tmp"; return "$rc"; fi
-  # The capture already observed inputs before and after the command under the writer lock.
-  vf_capture_check "$spec" "$cap" "$expected" current-digest || { rm -rf "$tmp"; return 3; }
+  # Fresh captures check against the gate's precomputed digest; reused captures
+  # just passed every predicate in reuse-digest above.
+  if (( ! cached )); then
+    vf_capture_check "$spec" "$cap" "$expected" current-digest || { rm -rf "$tmp"; return 3; }
+  fi
   rm -rf "$tmp"
 }
 
@@ -3395,10 +3671,27 @@ vf_gate_task_repo() { # spec task roots -> physical root
   else IFS= read -r -d '' path < "$roots"; printf '%s\n' "$path"; fi
 }
 
-# Current floor: refresh exact completed-task checks, execute mandatory checks,
-# then seal current command/result identities. No model verdict is inferred.
+# Current floor: routes by resolved verification policy (fast, off, or strict).
+# Accepts optional --gate <opponent|reality-check> and --force-suite.
 vf_gate_floor() {
-  local spec="$1" tmp repo task state stage subject source after root_index=0 kind command check_stage policy v id final start records
+  local spec="$1" gate="" force_suite=0; shift
+  while (( $# )); do
+    case "$1" in
+      --gate) [[ $# -ge 2 ]] || return 2; vf_is_gate "$2" || return 2; gate="$2"; shift 2;;
+      --force-suite) force_suite=1; shift;;
+      *) return 2;;
+    esac
+  done
+  vf_policy "$spec" || return 3
+  if [[ "$VF_POLICY_EXPLICIT" == 1 && ( "$VF_POLICY_MODE" == off || "$VF_POLICY_FLOOR" == off ) ]]; then
+    printf 'result=FLOOR-skipped mode=%s floor=%s exit=0 executed=0 cache-hits=0\n' "$VF_POLICY_MODE" "$VF_POLICY_FLOOR"
+    return 0
+  fi
+  if [[ "$VF_POLICY_MODE" == fast ]]; then
+    vf_fast_floor "$spec" "$gate" "$force_suite"
+    return $?
+  fi
+  local tmp repo task state stage subject source after root_index=0 kind command check_stage policy v id final start records
   spec="$(cd "$spec" && pwd -P)" || return 3
   mkdir -p "$spec/notes/verification/floors" || return 3
   tmp="$(mktemp -d "$spec/notes/verification/floors/.floor.XXXXXX")" || return 3
@@ -3417,20 +3710,23 @@ vf_gate_floor() {
     root_index=$((root_index+1))
   done < "$tmp/roots.nul"
   # Read with its status: a list that stopped early used to leave completed
-  # tasks' Verify unrefreshed while the floor sealed.
-  bash "$HUB_DIR/scripts/spec-task.sh" list "$spec" > "$tmp/tasks.tsv" ||
-    { echo 'floor gap: the task list could not be read' >&2; return 3; }
-  while IFS=$'\t' read -r task state stage subject; do
-    [[ "$state" == "done" ]] || continue
-    vf_task_info "$tmp/bindings.nul" "$task" >/dev/null 2>&1 || continue
-    if [[ "${VF_TASK[5]}" == manual ]]; then
-      vf_manual_current "$spec" "$task" || return 3
-      continue
-    fi
-    repo="$(vf_gate_task_repo "$spec" "$task" "$tmp/roots.nul")" || return 3
-    vf_gate_execute "$spec" "$tmp/bindings.nul" "$repo" "${VF_TASK[10]}" "$records" "task:$task" "$tmp/repo-digests" -- "$(command -v bash)" -o pipefail -c "$VF_TASK_COMMAND" || return $?
-  done < "$tmp/tasks.tsv"
-  rm -f "$tmp/tasks.tsv"
+  # tasks' Verify unrefreshed while the floor sealed. Skipped only when
+  # verification_rerun_tasks is explicitly false (gate_checks still run below).
+  if [[ "$VF_POLICY_RERUN_TASKS" == true ]]; then
+    bash "$HUB_DIR/scripts/spec-task.sh" list "$spec" > "$tmp/tasks.tsv" ||
+      { echo 'floor gap: the task list could not be read' >&2; return 3; }
+    while IFS=$'\t' read -r task state stage subject; do
+      [[ "$state" == "done" ]] || continue
+      vf_task_info "$tmp/bindings.nul" "$task" >/dev/null 2>&1 || continue
+      if [[ "${VF_TASK[5]}" == manual ]]; then
+        vf_manual_current "$spec" "$task" || return 3
+        continue
+      fi
+      repo="$(vf_gate_task_repo "$spec" "$task" "$tmp/roots.nul")" || return 3
+      vf_gate_execute "$spec" "$tmp/bindings.nul" "$repo" "${VF_TASK[10]}" "$records" "task:$task" "$tmp/repo-digests" -- "$(command -v bash)" -o pipefail -c "$VF_TASK_COMMAND" || return $?
+    done < "$tmp/tasks.tsv"
+    rm -f "$tmp/tasks.tsv"
+  fi
   IFS= read -r -d '' repo < "$tmp/roots.nul"
   for command in sdd-analyze spec-ac-coverage spec-evidence; do
     # AC coverage receives the actual existing worktrees, including umbrellas.
@@ -3596,7 +3892,17 @@ vf_completed_coverage() (
 )
 
 vf_gate_checkpoint() {
-  local spec="$1" stage="$2" tmp repo source after task kind check_stage command policy v index=0 id final commands=0 start
+  local spec="$1" stage="$2"
+  vf_policy "$spec" || return 3
+  if [[ "$VF_POLICY_EXPLICIT" == 1 && ( "$VF_POLICY_MODE" == off || "$VF_POLICY_CHECKPOINTS" == off ) ]]; then
+    printf 'checkpoint=skipped mode=%s checkpoints=%s stage=%s\n' "$VF_POLICY_MODE" "$VF_POLICY_CHECKPOINTS" "$stage"
+    return 0
+  fi
+  if [[ "$VF_POLICY_MODE" == fast || "$VF_POLICY_CHECKPOINTS" == configured ]]; then
+    vf_fast_checkpoint "$spec" "$stage"
+    return $?
+  fi
+  local tmp repo source after task kind check_stage command policy v index=0 id final commands=0 start
   start="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   spec="$(cd "$spec" && pwd -P)" || return 3
   mkdir -p "$spec/notes/verification/checkpoints" || return 3
@@ -3616,20 +3922,22 @@ vf_gate_checkpoint() {
     : > "$tmp/coverage.nul"
   fi
   source="$(vf_gate_snapshot "$spec" "$tmp/roots.nul" "$tmp/inputs.nul" "$tmp/repo-digests")" || return 3
-  vf_bindings "$spec" through-stage "$stage" "$tmp/selected" || return 3
-  while IFS= read -r -d '' v; do
-    local fields=()
-    fields+=("$v")
-    # Read the remaining eleven fields without dropping empty values.
-    local i
-    for ((i=1;i<12;i++)); do IFS= read -r -d '' v || return 3; fields+=("$v"); done
-    [[ "${fields[0]}" == task && "${fields[4]}" == "done" ]] || continue
-    task="${fields[2]}"
-    if [[ "${fields[5]}" == manual ]]; then vf_manual_current "$spec" "$task" || return 3; continue; fi
-    vf_task_info "$tmp/bindings.nul" "$task" || return 3
-    repo="$(vf_gate_task_repo "$spec" "$task" "$tmp/roots.nul")" || return 3
-    vf_gate_execute "$spec" "$tmp/bindings.nul" "$repo" "${VF_TASK[10]}" "$tmp/commands.nul" "task:$task" "$tmp/repo-digests" -- "$(command -v bash)" -o pipefail -c "$VF_TASK_COMMAND" || return $?
-  done < "$tmp/selected"
+  if [[ "$VF_POLICY_RERUN_TASKS" == true ]]; then
+    vf_bindings "$spec" through-stage "$stage" "$tmp/selected" || return 3
+    while IFS= read -r -d '' v; do
+      local fields=()
+      fields+=("$v")
+      # Read the remaining eleven fields without dropping empty values.
+      local i
+      for ((i=1;i<12;i++)); do IFS= read -r -d '' v || return 3; fields+=("$v"); done
+      [[ "${fields[0]}" == task && "${fields[4]}" == "done" ]] || continue
+      task="${fields[2]}"
+      if [[ "${fields[5]}" == manual ]]; then vf_manual_current "$spec" "$task" || return 3; continue; fi
+      vf_task_info "$tmp/bindings.nul" "$task" || return 3
+      repo="$(vf_gate_task_repo "$spec" "$task" "$tmp/roots.nul")" || return 3
+      vf_gate_execute "$spec" "$tmp/bindings.nul" "$repo" "${VF_TASK[10]}" "$tmp/commands.nul" "task:$task" "$tmp/repo-digests" -- "$(command -v bash)" -o pipefail -c "$VF_TASK_COMMAND" || return $?
+    done < "$tmp/selected"
+  fi
   while IFS= read -r -d '' repo; do
     vf_config "$repo/.specify/stack.yml" "$spec/tasks.md" "$tmp/config-$index" || return 3
     while IFS= read -r -d '' kind && IFS= read -r -d '' check_stage && IFS= read -r -d '' command; do
@@ -3869,34 +4177,62 @@ vf_gate_waiver_check() ( # spec gate round
   vf_is_gate "$gate" || { echo 'unknown gate' >&2; return 2; }
   [[ "$round" =~ ^[1-9][0-9]{0,8}$ ]] || { echo 'round must be a positive integer' >&2; return 2; }
   spec="$(cd "$spec" && pwd -P)" || return 3
+  vf_policy "$spec" || return 3
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/vf-waiver-check.XXXXXX")" || return 3
   trap 'rm -rf "$tmp"' EXIT
-  vf_round_history "$spec" "$gate" "$tmp" || return 3
+  if [[ "$VF_POLICY_EXPLICIT" == 1 && "$VF_POLICY_MODE" != strict ]]; then
+    vf_fast_round_history "$spec" "$gate" || return 3
+  else
+    vf_round_history "$spec" "$gate" "$tmp" || return 3
+  fi
   # An already-sealed round is not "denied" — saying so would send the operator
   # hunting for an authorization problem that does not exist.
   if (( round <= VF_ROUND_LAST )); then
     printf '%s round %s is already completed; the next round is %s\n' "$gate" "$round" "$((VF_ROUND_LAST+1))"
     return 0
   fi
-  if (( round < 4 )); then
-    printf 'rounds 1-3 need no authorization: %s round %s\n' "$gate" "$round"
+  if (( VF_POLICY_ROUND_CAP == 0 )); then
+    printf 'round cap disabled: %s round %s needs no authorization\n' "$gate" "$round"
+    return 0
+  fi
+  if (( round <= VF_POLICY_ROUND_CAP )); then
+    printf 'rounds 1-%s need no authorization: %s round %s\n' "$VF_POLICY_ROUND_CAP" "$gate" "$round"
     return 0
   fi
   vf_round_authorized "$spec" "$gate" "$round" "$VF_ROUND_TIME" || return 4
   printf 'authorized: %s round %s\n' "$gate" "$round"
 )
-vf_gate_round() { # spec gate [--floor id | --complete file | --reconcile file]
+vf_gate_round() { # spec gate [--ensure-floor [--force-suite] | --floor id | --complete file | --reconcile file]
   local spec="$1" gate="$2"; shift 2
-  local mode=reserve floor='' report='' tmp next pending='' ledger source reserved stamp value f=() n report_source report_floor verdict report_time combined digest prior m
+  vf_policy "$spec" || return 3
+  if [[ "$VF_POLICY_EXPLICIT" == 1 && "$VF_POLICY_MODE" != strict ]]; then
+    vf_fast_round "$spec" "$gate" "$@"
+    return $?
+  fi
+  local mode=reserve floor='' report='' ensure_floor=0 force_suite=0 tmp next pending='' ledger source reserved stamp value f=() n report_source report_floor verdict report_time combined digest prior m
   vf_is_gate "$gate" || return 2
   while (( $# )); do
     case "$1" in
-      --floor) [[ $# -ge 2 && -z "$floor" ]] || return 2; floor="$2"; shift 2;;
-      --complete|--reconcile) [[ $# -eq 2 && "$mode" == reserve ]] || return 2; mode="${1#--}"; report="$2"; shift 2;;
+      --floor) [[ $# -ge 2 && -z "$floor" && "$mode" == reserve ]] || return 2; floor="$2"; shift 2;;
+      --ensure-floor) [[ "$mode" == reserve ]] || return 2; ensure_floor=1; shift;;
+      --force-suite) [[ "$mode" == reserve ]] || return 2; force_suite=1; shift;;
+      --complete|--reconcile) [[ $# -eq 2 && "$mode" == reserve && -z "$floor" && "$ensure_floor" == 0 && "$force_suite" == 0 ]] || return 2; mode="${1#--}"; report="$2"; shift 2;;
       *) return 2;;
     esac
   done
+  [[ "$force_suite" == 0 || "$ensure_floor" == 1 ]] || return 2
   spec="$(cd "$spec" && pwd -P)" || return 3
+  if [[ "$mode" == reserve && "$ensure_floor" == 1 ]]; then
+    local existing_floor='' floor_out='' floor_rc=0
+    existing_floor="$(cat "$spec/notes/verification/floor-latest" 2>/dev/null || true)"
+    if [[ "$force_suite" == 1 || -z "$existing_floor" ]] || ! vf_floor_validate "$spec" "$existing_floor" >/dev/null 2>&1; then
+      floor_out="$(vf_gate_floor "$spec")" || floor_rc=$?
+      if (( floor_rc != 0 )); then
+        [[ -z "$floor_out" ]] || printf '%s\n' "$floor_out"
+        return "$floor_rc"
+      fi
+    fi
+  fi
   vf_lock "$spec" || return 3
   mkdir -p "$spec/notes/verification/rounds/$gate" || return 3
   tmp="$(mktemp -d "$spec/notes/verification/round-check.XXXXXX")" || return 3
@@ -3913,7 +4249,7 @@ vf_gate_round() { # spec gate [--floor id | --complete file | --reconcile file]
   if [[ "$mode" == reserve ]]; then
     [[ -z "$pending" ]] || { echo 'round recovery: interrupted invocation; use --complete or --reconcile before another invocation' >&2; return 3; }
     next=$((VF_ROUND_LAST+1))
-    if (( next >= 4 )); then vf_round_authorized "$spec" "$gate" "$next" "$VF_ROUND_TIME" || { vf_tally "$spec"; echo "Suggested next: sweep sibling sites of recurring classes; obtain scoped user authorization." >&2; return 4; }; fi
+    if (( VF_POLICY_ROUND_CAP > 0 && next > VF_POLICY_ROUND_CAP )); then vf_round_authorized "$spec" "$gate" "$next" "$VF_ROUND_TIME" || { vf_tally "$spec"; echo "Suggested next: sweep sibling sites of recurring classes; obtain scoped user authorization." >&2; return 4; }; fi
     [[ -n "$floor" ]] || floor="$(cat "$spec/notes/verification/floor-latest" 2>/dev/null)"
     source="$(vf_floor_validate "$spec" "$floor")" || return 3
     reserved="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -4040,7 +4376,7 @@ vf_matrix_parse() {
 # output must include quoted lines because the sealed digest covers them — which
 # is exactly why it is a digest input and never a field source.
 vf_reality_matrix() (
-  local spec="$1" report="$2" round="$3" source="$4" verdict="$5" tmp id text digest value fields=() found expected count=0 rows=0 prior
+  local spec="$1" report="$2" round="$3" source="$4" verdict="$5" tmp id text digest value fields=() found expected count=0 rows=0 prior snap_cache
   # Fail closed on a caller that supplies no catalog value: an unrecognized
   # verdict must never reach :2520 as "not READY" and quietly permit the row.
   case "$verdict" in
@@ -4049,6 +4385,7 @@ vf_reality_matrix() (
   esac
   tmp="$(mktemp -d "$spec/notes/verification/matrix.XXXXXX")" || return 3
   trap 'rm -rf "$tmp"' EXIT
+  snap_cache="$tmp/repo-digests"; : > "$snap_cache"
   vf_ac_catalog "$spec" "$tmp/acs" || return 3
   vf_report_block "$report" "$round" > "$tmp/block" || return 3
   vf_matrix_parse "$tmp/block" "$tmp/matrix" || return 3
@@ -4062,11 +4399,11 @@ vf_reality_matrix() (
         found=$((found+1))
         [[ "${fields[1]}" == "$expected" && "${fields[3]}" == "$source" && -n "${fields[2]}" ]] || { echo "matrix: changed/missing criterion, evidence or impact mapping for $id" >&2; return 3; }
         case "${fields[4]}" in
-          PASS) vf_matrix_evidence "$spec" "${fields[2]}" || return 3;;
+          PASS) vf_matrix_evidence "$spec" "${fields[2]}" renewed "$snap_cache" || return 3;;
           'carried (round '[1-9]*')')
             prior="${fields[4]#carried (round }"; prior="${prior%)}"
             [[ "$prior" =~ ^[1-9][0-9]*$ ]] && (( prior < round )) || return 3
-            vf_matrix_prior "$spec" "$report" "$prior" "$id" "$expected" "${fields[2]}" "$source" || return 3;;
+            vf_matrix_prior "$spec" "$report" "$prior" "$id" "$expected" "${fields[2]}" "$source" "$snap_cache" || return 3;;
           FAIL|MISSING) [[ "$verdict" != READY ]] || { echo 'matrix: READY contains unsupported row' >&2; return 3; };;
           *) echo 'matrix: unknown status; renew evaluation' >&2; return 3;;
         esac
@@ -4081,22 +4418,32 @@ vf_reality_matrix() (
 
 # Exact Evidence cell: "CAP-id; review: <semantic explanation>".
 # The explanation is the independent reviewer's judgment, not inferred by code.
-vf_matrix_evidence() (
-  local spec="$1" evidence="$2" tmp cap repo policy
+# Caches per-repo snapshot digests in $4 when provided so an N-AC matrix takes
+# one snapshot per repository instead of N.
+vf_matrix_evidence() {
+  local spec="$1" evidence="$2" mode="${3:-renewed}" cache="${4:-}" tmp cap repo policy digest=''
   case "$evidence" in *'; review: '?*) ;; *) echo 'matrix: semantic review and capture reference required' >&2; return 3;; esac
   cap="${evidence%%; review: *}"
   [[ "$cap" =~ ^CAP-[1-9][0-9]*-[A-Za-z0-9]+$ ]] || return 3
   vf_meta_load "$spec/notes/captures/$cap/meta.nul" "$VF_CAPTURE_KEYS" || return 3
   repo="$(vf_meta_get repo)"; policy="$(vf_meta_get policy)"
-  tmp="$(mktemp "$spec/notes/verification/matrix-input.XXXXXX")" || return 3
-  trap 'rm -f "$tmp"' EXIT
-  vf_snapshot "$spec" "$repo" "$repo" "$tmp" >/dev/null || return 3
-  vf_capture_check "$spec" "$cap" "$tmp" current || return 3
+  if [[ -n "$cache" && -f "$cache" ]]; then
+    digest="$(vf_gate_repo_digest "$cache" "$repo" 2>/dev/null || true)"
+  fi
+  if [[ -n "$digest" ]]; then
+    vf_capture_check "$spec" "$cap" "$digest" current-digest || return 3
+  else
+    tmp="$(mktemp "$spec/notes/verification/matrix-input.XXXXXX")" || return 3
+    if ! digest="$(vf_snapshot "$spec" "$repo" "$repo" "$tmp")"; then rm -f "$tmp"; return 3; fi
+    if [[ -n "$cache" ]]; then printf '%s\0%s\0' "$repo" "$digest" >> "$cache" || { rm -f "$tmp"; return 3; }; fi
+    if ! vf_capture_check "$spec" "$cap" "$tmp" current; then rm -f "$tmp"; return 3; fi
+    rm -f "$tmp"
+  fi
   # A carried row cannot turn a fresh external observation into reusable proof.
-  [[ "${3:-renewed}" != carried || "$policy" == local ]] || return 3
-)
+  [[ "$mode" != carried || "$policy" == local ]] || return 3
+}
 vf_matrix_prior() (
-  local spec="$1" report="$2" prior="$3" id="$4" criterion="$5" evidence="$6" source="$7" tmp value prior_fields=() found=0
+  local spec="$1" report="$2" prior="$3" id="$4" criterion="$5" evidence="$6" source="$7" cache="${8:-}" tmp value prior_fields=() found=0
   [[ "$prior" =~ ^[1-9][0-9]*$ ]] || return 3
   tmp="$(mktemp -d "$spec/notes/verification/matrix-prior.XXXXXX")" || return 3
   trap 'rm -rf "$tmp"' EXIT
@@ -4111,7 +4458,7 @@ vf_matrix_prior() (
     prior_fields=()
   done < "$tmp/rows"
   (( found )) || { echo 'matrix: prior PASS/criterion/impact/evidence differs; renew evaluation' >&2; return 3; }
-  vf_matrix_evidence "$spec" "$evidence" carried
+  vf_matrix_evidence "$spec" "$evidence" carried "$cache"
 )
 
 vf_execution_tally() (
@@ -4141,3 +4488,7 @@ vf_execution_tally() (
   done
   printf 'execution-observations=%s check-executions=%s cache-hits=%s captures=%s full-log-bytes=%s returned-summary-bytes=%s usage=unknown baseline-usage=unknown\n' "$results" "$executed" "$reused" "$captures" "$bytes" "$summary_bytes"
 )
+
+# Fast verification engine (fast / off modes, PID-aware mutex locking,
+# Git-native fingerprinting, compact receipts, --ensure-floor, release guard).
+. "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/verification-fast.sh"

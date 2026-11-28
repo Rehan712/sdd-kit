@@ -50,13 +50,11 @@ SPEC_FILE="$SPEC_DIR/spec.md"; TASKS_FILE="$SPEC_DIR/tasks.md"; STATUS_FILE="$SP
 EVID="$SPEC_DIR/notes/evidence.md"; RC="$SPEC_DIR/notes/reality-check.md"
 [[ -f "$TASKS_FILE" ]] || { echo "no tasks.md in $SPEC_DIR" >&2; exit 1; }
 
-# Legacy evidence remains readable; new contracts need current proof by default.
-# A frontmatter that cannot be read is a failure, never the legacy check.
-# Routed by the key, as every other reader of the contract routes it: no key
-# is legacy, one key of value 1 is current, anything else is refused, never
-# the legacy check (vf_contract).
-evidence_contract="$(vf_contract "$SPEC_FILE")" || exit 3
-if [[ "${2:-}" == --current || "$evidence_contract" == 1 ]]; then
+# Strict contracts require current proof by default; fast and off modes use
+# the fast evidence integrity check below (presence + real capture block +
+# existing artifacts, without full repository snapshots).
+vf_policy "$SPEC_DIR" || exit 3
+if [[ "${2:-}" == --current || "$VF_POLICY_MODE" == strict ]]; then
   vf_evidence_current "$SPEC_DIR"
   exit $?
 fi

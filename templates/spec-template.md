@@ -2,7 +2,7 @@
 spec_id: NNN-slug
 title: <One-line title>
 status: draft  # draft | accepted | implementing | shipped | rejected
-verification_contract: 1
+verification_mode: fast  # fast | off | strict (strict uses verification_contract: 1)
 created: YYYY-MM-DD
 updated: YYYY-MM-DD
 owners: [<github-handle>]
@@ -13,10 +13,13 @@ project: <project-name from registry.yml>
 
 > One-paragraph elevator pitch. What's changing and for whom?
 
-This spec uses the [version 1 verification contract](verification-contract.md):
-the plan defines failure modes, invariants and test families; tasks bind them
-when decomposed. The project's nonempty `gate_checks:` list supplies required
-suite/static verification independently of optional stage checkpoints.
+Verification mode defaults to `fast` (configurable via `.specify/stack.yml`,
+`git config sdd.verificationMode`, or `new-spec.sh --verification off|fast|strict`).
+Specs using `strict` opt in with `verification_contract: 1` per the
+[version 1 verification contract](verification-contract.md): the plan defines
+failure modes, invariants and test families; tasks bind them when decomposed.
+The project's nonempty `gate_checks:` list supplies required suite/static
+verification independently of optional stage checkpoints.
 
 ## 1. Problem
 
