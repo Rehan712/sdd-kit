@@ -182,7 +182,10 @@ the `sdd-reality-check` subagent (`~/.codex/agents/`, from this file + models.ym
 running agent delegates the gate to it by name and persists the returned report; when it
 isn't installed, the running agent adopts this file as a distinct evidence-audit pass
 (default NEEDS WORK) and over-corrects toward re-running evidence, since the claims it
-audits may be its own session's. On **Copilot** delegation isn't wired yet (proven
+audits may be its own session's. On **Antigravity** the kit generates `sdd-reality-check`
+in `~/.gemini/config/agents/` with read-only tools and a policy-derived `model:` tier,
+invoked via `invoke_subagent` (with the same distinct-pass fallback when absent). On
+**Copilot** delegation isn't wired yet (proven
 possible — `knowledge/cli-subagent-delegation.md`); the persona-pass applies. The gate
 always runs; unspawnable is never FAILED.
 

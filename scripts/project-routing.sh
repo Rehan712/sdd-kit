@@ -17,7 +17,8 @@
 #   (`*.kt` matches `a/b/c.kt`); a signal ending in `/` is that whole directory;
 #   a bare `*` is every file. Rows are tried top to bottom.
 # Cells:  comma-separated names; empty, `-` or `—` means none. A name resolves,
-#   in order, to a project agent (.claude/agents/<name>.md), a project skill
+#   in order, to a project agent (.claude/agents/<name>.md,
+#   .agents/agents/<name>.md, .agents/agents/<name>/agent.md), a project skill
 #   (.claude/skills/<name>/SKILL.md, .agents/skills/<name>/SKILL.md), a kit
 #   agent, or a kit skill. `plugin:skill` is a session-listed plugin skill and
 #   is not verified. Anything else is an error — a name nobody can load is how
@@ -117,7 +118,9 @@ resolve() {
   local name="$1" agent="" skill="" d
   [[ "$name" =~ ^[A-Za-z0-9_.:-]+$ && "$name" != *..* ]] || return 3
   if [[ "$name" == *:* ]]; then printf 'skill\t-\n'; return 0; fi
-  [[ -f "$ROOT/.claude/agents/$name.md" ]] && agent="$ROOT/.claude/agents/$name.md"
+  for d in ".claude/agents/$name.md" ".agents/agents/$name.md" ".agents/agents/$name/agent.md"; do
+    [[ -z "$agent" && -f "$ROOT/$d" ]] && agent="$ROOT/$d"
+  done
   # shortcut: only the Claude Code and cross-tool (.agents/) project skill
   # directories are searched; add a CLI's own directory here when one is used.
   for d in .claude/skills .agents/skills; do
@@ -185,7 +188,7 @@ case "$CMD" in
     while IFS=$'\t' read -r _ _ phase name; do
       [[ "$phase" == "-" ]] && continue
       file="$(resolve "$name" | cut -f2)"
-      if [[ "$file" == "$ROOT/.claude/agents/"* ]] && ! frontmatter_block "$file" | grep -q '^model:'; then
+      if [[ "$file" == "$ROOT/.claude/agents/"* || "$file" == "$ROOT/.agents/agents/"* ]] && ! frontmatter_block "$file" | grep -q '^model:'; then
         echo "  ${YELLOW}!${RESET} project agent '$name' pins no model: in its frontmatter — it runs on the session's model"
       fi
     done < <(rows | sort -u -t$'\t' -k4,4)

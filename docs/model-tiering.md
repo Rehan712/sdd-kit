@@ -17,8 +17,10 @@ The mapping is the **model policy**:
 - **`models.yml`** (machine-local, gitignored — like the registry) defines
   **tiers** (a model + reasoning effort per CLI) and maps **roles** to tiers.
   Shipped defaults: `reasoning` = Claude `opus (xhigh)` / Codex `gpt-6.1-sol (xhigh)`
-  / Copilot `claude-opus-4.8`; `implementation` = `sonnet (high)` / `gpt-6.1-terra (high)`
-  / `claude-sonnet-4.5`; `recon` = `haiku (medium)` for the read-only scout.
+  / Copilot `claude-opus-4.8` / Antigravity `gemini-4-neon (high)`; `implementation` =
+  `sonnet (high)` / `gpt-6.1-terra (high)` / `claude-sonnet-4.5` / `gemini-4-hydrogen (medium)`;
+  `recon` = Claude `haiku (medium)` / Codex & Copilot `gpt-6-luna (medium)` /
+  Antigravity `gemini-4-hydrogen (low)` for the read-only scout.
   Provider model ids are retired over time — if a default no longer launches
   on your CLI, `model-policy.sh update <role> <model> --cli <cli>` swaps it. Roles: `specify` `plan` `tasks` `retro` `orchestrator`
   `opponent` `reality-check` `security-reviewer` `test-engineer`
@@ -81,6 +83,13 @@ The mapping is the **model policy**:
       custom-agent handoff is empirically proven (model pin included — same
       knowledge file), but the kit doesn't wire gate delegation through it yet;
       the adapters keep the persona-pass until that follow-up spec ships.
+    - *Antigravity:* each generated pointer skill under `~/.gemini/config/skills/`
+      states the phase's `antigravity_model` + `antigravity_effort` (applied via
+      `/model` + `/effort`, or `agy --model ... --effort ...` in headless dispatch;
+      `--effort` is omitted when the model slug already embeds an effort suffix
+      or is a fixed-budget Orchestrator slug). The six custom subagents generated
+      into `~/.gemini/config/agents/sdd-*.md` pin Antigravity's supported
+      subagent tiers (`pro` / `flash` / `inherit`) with explicit native `tools:`.
 
 **Per-project overrides.** A project can commit
 `<project>/.specify/models.yml` holding `roles:` and/or `dispatch:` — nothing
@@ -98,7 +107,7 @@ model id is committed and a teammate with different models keeps working (a
 tier their machine lacks → their own mapping stands, and `sdd-doctor.sh` says
 so). `scripts/model-policy.sh --project <dir> show|check` prints and validates
 the merged result. What it reaches: every dispatched phase
-(`spec-dispatch.sh`, on all three CLIs) and every Claude subagent spawn (the
+(`spec-dispatch.sh`, on all four CLIs) and every Claude subagent spawn (the
 dispatcher passes the alias and effort as Agent-tool params) — the plan and
 tasks phase agents included. What it cannot reach: the model of an interactive
 session already running a phase, and Codex subagents — both are fixed

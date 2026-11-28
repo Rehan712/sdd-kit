@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # usage-limit.sh — classify known provider usage-limit captures.
 #
-# Usage: usage-limit.sh classify <claude|codex|copilot> <capture> [--now <epoch>]
+# Usage: usage-limit.sh classify <claude|codex|copilot|antigravity> <capture> [--now <epoch>]
 # Output: limit<TAB><short|long|unknown><TAB><reset-epoch-or-empty><TAB><detector>
 #         none (with exit 1 when no table row matches)
 
@@ -11,7 +11,7 @@ HUB_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 PATTERNS="$HUB_DIR/scripts/usage-limit-patterns.tsv"
 
 usage() {
-  echo "usage: $(basename "$0") classify <claude|codex|copilot> <capture> [--now <epoch>]" >&2
+  echo "usage: $(basename "$0") classify <claude|codex|copilot|antigravity> <capture> [--now <epoch>]" >&2
   exit 2
 }
 
@@ -88,7 +88,7 @@ CMD="${1:-}"
 [[ "$CMD" == "classify" ]] || usage
 CLI="${2:-}"
 CAPTURE="${3:-}"
-[[ "$CLI" =~ ^(claude|codex|copilot)$ && -f "$CAPTURE" ]] || usage
+[[ "$CLI" =~ ^(claude|codex|copilot|antigravity)$ && -f "$CAPTURE" ]] || usage
 shift 3
 NOW="$(date +%s)"
 if [[ $# -gt 0 ]]; then

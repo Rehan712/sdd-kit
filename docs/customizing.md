@@ -18,7 +18,7 @@
   Both are committed with the project.
 - **Editing skills/agents**: edit them **in this repo only** — then re-run
   `setup.sh` (or `apply-models.sh` + `build-adapters.sh`) so the model-stamped
-  `build/` copies and the Codex/Copilot adapters pick the change up. Without a
+  `build/` copies and the Codex/Copilot/Antigravity adapters pick the change up. Without a
   `models.yml` the homes link the canonical files directly and see edits
   instantly. Never edit a copy in a home directory — `sdd-doctor.sh` catches
   both drift and a stale build.

@@ -398,4 +398,50 @@ EOF
   assert_contains "$OUT" 'project overlay overrides nothing'
 }
 
+test_antigravity_model_effort_dispatch_and_conflict_warning() {
+  local p; p="$(sandbox_policy)"
+  run_rc 0 "$MP" --file "$p" set tier reasoning antigravity model gemini-4-neon
+  run_rc 0 "$MP" --file "$p" set tier reasoning antigravity effort high
+  run_rc 0 "$MP" --file "$p" get opponent antigravity model
+  assert_eq "gemini-4-neon" "$OUT"
+  run_rc 0 "$MP" --file "$p" show
+  assert_contains "$OUT" "ANTIGRAVITY"
+  assert_contains "$OUT" "gemini-4-neon (high)"
+
+  run_rc 2 "$MP" --file "$p" set tier reasoning antigravity effort ultra
+  assert_contains "$OUT" "invalid antigravity effort 'ultra'"
+
+  # Suffixed model + effort triggers an agy conflict warning in check.
+  run_rc 0 "$MP" --file "$p" set tier reasoning antigravity model gemini-4-neon-xhigh
+  run_rc 0 "$MP" --file "$p" check
+  assert_contains "$OUT" "already fixes effort"
+
+  run_rc 0 "$MP" --file "$p" set tier reasoning antigravity model gemini-pro-orchestrator-neon
+  run_rc 0 "$MP" --file "$p" check
+  assert_contains "$OUT" "already fixes effort"
+
+  run_rc 0 "$MP" --file "$p" set tier reasoning antigravity model gemini-4-neon
+  run_rc 0 "$MP" --file "$p" set dispatch plan antigravity
+  run_rc 0 "$MP" --file "$p" set on_limit fallback antigravity,claude
+  run_rc 0 "$MP" --file "$p" limit fallback
+  assert_eq "antigravity,claude" "$OUT"
+  run_rc 0 "$MP" --file "$p" check
+  assert_contains "$OUT" "model policy valid"
+}
+
+test_wizard_prompts_for_antigravity_when_home_exists_and_preserves_keys() {
+  local kit="$SANDBOX/kit" home="$SANDBOX/home" policy
+  copy_kit "$KIT_DIR" "$kit" || t_fail 'cannot copy the kit for the antigravity wizard fixture'
+  mkdir -p "$home/.gemini/config"
+  printf '%s\n' 'tiers:' '  reasoning:' '    claude_model: opus' '    claude_effort: high' \
+    '    antigravity_model: gemini-4-neon' '    antigravity_effort: high' \
+    'roles:' '  opponent: reasoning' > "$kit/models.yml"
+  run_rc 0 run_wizard "$kit" "$home"
+  assert_contains "$OUT" 'Antigravity' 'wizard did not prompt for Antigravity when ~/.gemini/config exists'
+  policy="$(cat "$kit/models.yml")"
+  assert_contains "$policy" 'antigravity_model: gemini-4-neon'
+  assert_contains "$policy" 'antigravity_effort: high'
+  run_rc 0 "$kit/scripts/model-policy.sh" --file "$kit/models.yml" check
+}
+
 t_run_all

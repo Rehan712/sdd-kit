@@ -45,7 +45,7 @@ SPEC_ARG=""
 while (( $# )); do
   case "$1" in
     --help|-h) usage_from_header "$0"; exit 0 ;;
-    --to) shift; TO="${1:?--to needs claude|codex|copilot}" ;;
+    --to) shift; TO="${1:?--to needs claude|codex|copilot|antigravity}" ;;
     --max-iterations) shift; MAX="${1:?--max-iterations needs a number}" ;;
     --dry-run) DRY=1 ;;
     -*) echo "unknown flag: $1" >&2; exit 2 ;;

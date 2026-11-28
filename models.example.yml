@@ -39,6 +39,14 @@
 #                    session as `codex --profile sdd-<tier>`.
 #   copilot_model:   GitHub Copilot CLI model id for the agent frontmatter
 #   copilot_effort:  advisory — written into the adapter preamble text only
+#   antigravity_model:
+#                    Antigravity CLI (`agy`) model slug from `agy models` — use
+#                    a base slug (e.g. gemini-4-neon, gemini-4-carbon,
+#                    gemini-4-hydrogen) when pairing with `antigravity_effort`
+#                    (agy rejects `--effort` alongside a suffixed slug like
+#                    gemini-4-neon-xhigh or a fixed-budget Orchestrator slug).
+#   antigravity_effort:
+#                    low | medium | high | xhigh | max (passed via `--effort`)
 #
 # ROLES map each SDD role to a tier:
 #   skills:  specify, plan, tasks, implement, review, retro, onboard, go
@@ -56,9 +64,10 @@
 # HOW IT'S APPLIED
 #   scripts/apply-models.sh stamps model/effort into generated copies of the
 #   skills + agents under build/ (Claude homes symlink to those), and
-#   scripts/build-adapters.sh stamps the Codex/Copilot adapters and writes
-#   the sdd-<tier> profile files into every codex home (~/.codex plus any
-#   ~/.codex_* profile home). Re-run scripts/setup.sh (or those two scripts)
+#   scripts/build-adapters.sh stamps the Codex/Copilot/Antigravity adapters,
+#   writes the sdd-<tier> profile files into every codex home (~/.codex plus any
+#   ~/.codex_* profile home), and generates Antigravity custom subagents in
+#   ~/.gemini/config/agents/. Re-run scripts/setup.sh (or those two scripts)
 #   after editing this file.
 
 #
@@ -85,6 +94,8 @@ tiers:
     codex_approval: never
     copilot_model: claude-sonnet-5
     copilot_effort: xhigh
+    antigravity_model: gemini-4-neon
+    antigravity_effort: high
 
   implementation:  # code-writing work — mid-tier, faster and cheaper
     claude_model: claude-sonnet-5-5
@@ -95,6 +106,8 @@ tiers:
     codex_approval: never
     copilot_model: gpt-6.1-terra
     copilot_effort: medium
+    antigravity_model: gemini-4-hydrogen
+    antigravity_effort: medium
 
   # recon — read-only scouting (search, docs, running named commands, log
   # digests); safe to run low because the scout cannot edit and every claim is
@@ -109,6 +122,8 @@ tiers:
     codex_approval: never
     copilot_model: gpt-6-luna
     copilot_effort: medium
+    antigravity_model: gemini-4-hydrogen
+    antigravity_effort: low
   # Higher effort for difficult implementation.
   implement-hard:
     claude_model: claude-sonnet-5-5
@@ -119,6 +134,8 @@ tiers:
     codex_approval: never
     copilot_model: gpt-6.1-terra
     copilot_effort: high
+    antigravity_model: gemini-4-carbon
+    antigravity_effort: high
 
   # Independent security judgment.
   security-reviewer:
@@ -130,6 +147,8 @@ tiers:
     codex_approval: never
     copilot_model: claude-sonnet-5
     copilot_effort: xhigh
+    antigravity_model: gemini-4-neon
+    antigravity_effort: medium
   # Test design and acceptance coverage.
   test-engineer:
     claude_model: claude-opus-5-5
@@ -140,6 +159,8 @@ tiers:
     codex_approval: never
     copilot_model: claude-sonnet-5
     copilot_effort: xhigh
+    antigravity_model: gemini-4-neon
+    antigravity_effort: medium
 
 roles:
   specify: reasoning
@@ -165,7 +186,8 @@ roles:
                                # failure at the tier that produced it
 
 # DISPATCH (optional) — route a PHASE to the CLI that should RUN it, across
-# providers: e.g. plan on Claude Code, tasks on Codex, implement on Copilot. The phase skills detect the mapping and offer
+# providers: e.g. plan on Claude Code, tasks on Codex, implement on Copilot or
+# Antigravity. The phase skills detect the mapping and offer
 # `scripts/spec-dispatch.sh <role> <spec-dir>`, which runs the target CLI
 # headlessly in the right working root and verifies the artifacts on return
 # (sdd-analyze / spec-evidence — provider-agnostic, same gates as always).

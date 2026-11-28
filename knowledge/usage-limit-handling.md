@@ -24,6 +24,11 @@ invent a new message from memory.
   and [discussion 167237](https://github.com/orgs/community/discussions/167237),
   with current product context in
   [GitHub's Copilot usage-limits documentation](https://docs.github.com/en/copilot/concepts/usage-limits).
+- **Antigravity:** model-group quotas track 5-hour and weekly limits
+  ([Antigravity `/usage` documentation](https://antigravity.google/docs/cli/commands/usage)).
+  `usage-limit.sh` and `on_limit.fallback` accept `antigravity`; no
+  `antigravity` rows are in `scripts/usage-limit-patterns.tsv` yet (returning
+  `none` until exact headless limit-error wording is empirically captured).
 
 The classifier deliberately requires provider-specific hard-failure wording.
 An ordinary failure that merely says “limit” must not trigger a park or

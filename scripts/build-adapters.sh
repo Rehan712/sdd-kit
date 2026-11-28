@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build-adapters.sh — generate Codex + Copilot adapters from the canonical skills.
+# build-adapters.sh — generate Codex, Copilot, Cursor and Antigravity adapters from the canonical skills.
 #
 # Instead of hand-maintaining diverging copies, this script generates each
 # adapter as:
@@ -9,9 +9,9 @@
 # Copilot's preamble reinterprets subagent delegation as persona passes
 # (the kit doesn't wire Copilot's custom-agent handoff yet — proven possible,
 # see knowledge/cli-subagent-delegation.md; wiring it is a follow-up).
-# Codex CLI has real subagents: its preamble instructs delegation to the
-# kit-generated subagents below, with the persona-pass as fallback.
-# Re-run after any skill change (setup.sh calls this).
+# Codex CLI and Antigravity have real subagents: their preambles instruct
+# delegation to the kit-generated subagents below, with the persona-pass as
+# fallback. Re-run after any skill change (setup.sh calls this).
 #
 # Installs to (in EVERY codex home: ~/.codex plus any ~/.codex_* directory —
 # the `CODEX_HOME=~/.codex_gym codex` alternate-profile pattern):
@@ -21,17 +21,23 @@
 #   ~/.copilot/agents/sdd-<phase>.agent.md      (if ~/.copilot exists)
 #   plus copies of the gate personas for Copilot.
 #   ~/.cursor/skills/sdd-<phase>/SKILL.md        (if ~/.cursor exists)
-#   ~/.gemini/config/skills/sdd-<phase>/SKILL.md (Antigravity; if ~/.gemini/config exists)
+#   ~/.gemini/config/skills/sdd-<phase>/SKILL.md (Antigravity pointer + preamble, < 24 KB; if ~/.gemini/config exists)
+#   ~/.gemini/config/agents/sdd-{opponent,reality-check,security-reviewer,scout,test-engineer,implement-hard}.md
+#                                               (Antigravity custom subagents; if ~/.gemini/config exists)
 #
 # Model policy (models.yml, optional): each phase's tiered model is applied
 # the way each CLI allows —
-#   Copilot: `model:` pinned in the generated agent frontmatter (per-agent
-#            effort isn't supported; the preamble tells the agent to ask for
-#            `--effort` when the session doesn't match).
-#   Codex:   sessions pin models via per-tier profile files
-#            (<codex-home>/sdd-<tier>.config.toml — `codex --profile sdd-<tier>`);
-#            the gates and [hard]-escalation pin theirs via the generated
-#            subagent TOMLs (per-agent model + model_reasoning_effort).
+#   Copilot:     `model:` pinned in the generated agent frontmatter (per-agent
+#                effort isn't supported; the preamble tells the agent to ask for
+#                `--effort` when the session doesn't match).
+#   Codex:       sessions pin models via per-tier profile files
+#                (<codex-home>/sdd-<tier>.config.toml — `codex --profile sdd-<tier>`);
+#                the gates and [hard]-escalation pin theirs via the generated
+#                subagent TOMLs (per-agent model + model_reasoning_effort).
+#   Antigravity: pointer skills state the phase's `antigravity_model` +
+#                `antigravity_effort` (`agy --model ... --effort ...` or `/model`
+#                + `/effort`); custom subagents pin `pro` / `flash` / `inherit`
+#                in their frontmatter.
 #
 # Usage: build-adapters.sh [--help]
 
@@ -59,13 +65,14 @@ codex_label() {
   [[ "$1" == "$HOME/.codex" ]] && echo "codex" || echo "codex(${1##*/})"
 }
 
-# Skill-only CLIs, as <cli>|<user skills dir>: Cursor and Antigravity load
-# plain SKILL.md folders from these. The kit has no model policy, dispatch
-# target or wired delegation for them, so each gets the single-agent adapter
-# (skill_pointer below).
+# Skill-only CLIs, as <cli>|<user skills dir>: Cursor loads plain SKILL.md
+# pointers without kit-wired delegation. Antigravity has its own adapter +
+# subagent path under ~/.gemini/config below.
 SKILL_HOMES=()
 [[ -d "$HOME/.cursor" ]] && SKILL_HOMES+=("cursor|$HOME/.cursor/skills")
-[[ -d "$HOME/.gemini/config" ]] && SKILL_HOMES+=("antigravity|$HOME/.gemini/config/skills")
+
+ANTIGRAVITY_HOME=""
+[[ -d "$HOME/.gemini/config" ]] && ANTIGRAVITY_HOME="$HOME/.gemini/config"
 
 CODEX_PREAMBLE='> **Codex adaptation.** Wherever this skill says to delegate to an agent, do this:
 > - **Spawning a kit subagent** — pass its name as the `agent_type` argument of
@@ -134,11 +141,43 @@ COPILOT_PREAMBLE='> **Single-agent adaptation.** The SDD kit does not yet wire d
 > do this instead:
 '"$SINGLE_AGENT_RULES"
 
-# Cursor / Antigravity: the same rules, without Copilot's handoff note.
+# Cursor: the same rules, without Copilot's handoff note.
 SKILL_ONLY_PREAMBLE='> **Single-agent adaptation.** The SDD kit does not wire subagent delegation on this
 > CLI. Wherever this skill says to delegate to an agent (a stack expert, the
 > sdd-orchestrator, the opponent or reality-check gate), do this instead:
 '"$SINGLE_AGENT_RULES"
+
+ANTIGRAVITY_PREAMBLE='> **Antigravity adaptation.** Wherever this skill says to delegate to an agent or use a Claude-specific tool, do this:
+> - **Spawning a kit subagent** — call `invoke_subagent` with the agent'\''s exact `TypeName`
+>   (e.g. `TypeName="sdd-opponent"`). Subagents run asynchronously and notify you when done —
+>   end your turn without polling and wait for their reply.
+> - **Gates (`opponent` / `reality-check`)** — delegate to `sdd-opponent` / `sdd-reality-check`
+>   (`~/.gemini/config/agents/`); fresh-context, read-only review — never grade your own work
+>   when the subagent exists. If it is absent, fall back to adopting the persona file as a
+>   distinct review pass and over-correct toward suspicion. Never skip a gate.
+> - **Security pass (`security-reviewer`)** — delegate to `sdd-security-reviewer` (read-only).
+>   If absent, read `~/.sdd/agents/security-reviewer.md` and run its checklist yourself.
+> - **Scouts (`sdd-scout`)** — delegate read-only recon (search, docs, log digests) to
+>   `sdd-scout` (`model: flash`, read-only tools — search with `rg` when installed, else `grep`;
+>   cite `path:line`, name unknowns). If absent, use `research` or do recon yourself.
+> - **Tests (`test-engineer`)** — delegate Tests-stage / test-design tasks to `sdd-test-engineer`.
+> - **Escalation** — any `[hard]` task, failed-acceptance retry, or gate follow-up (`T###o*`/`T###a*`)
+>   is delegated to `sdd-implement-hard` (`model: pro`, fresh context + escalation brief). If
+>   absent, do it yourself and say so in the task notes.
+> - **Stack experts** — read the named agent file under `~/.sdd/agents/` and the matching
+>   overlay under `~/.sdd/templates/stack-overlays/` — plus the style guide that overlay names
+>   under `~/.sdd/templates/style-guides/` — and apply them while implementing (or spawn parallel
+>   `self` subagents with the brief + persona paths for `[P]` batches).
+> - **Orchestrated mode (`--all`)** — walk `spec-graph.sh next` in dependency order yourself,
+>   delegating gates, security, scouts, tests, and escalations per the rules above.
+> - **Tools & interaction** — map `AskUserQuestion` to `ask_question`; map `Read`/`Edit`/`Write`/`Bash`
+>   to `read_file`/`edit_file`/`write_file`/`run_command`.
+> - **Ponytail & Official skills** — load vendor skills (`ponytail`, `aws-core`, `stripe-best-practices`,
+>   Next.js workflow skills, `ui-ux-pro-max`) under the names this session lists them by.
+>   `code-review` and `security-review` are Claude Code built-ins: where absent, the persona'\''s
+>   own checklist is the pass.
+> - **STATUS.md** — Antigravity holds the spec: record `active_tool: antigravity` wherever the
+>   canonical skill says `claude`.'
 
 # skill_pointer <cli> <name> <description> [sdd] — a skill-only CLI's adapter:
 # a short SKILL.md that sends the session to the canonical file in the hub
@@ -220,6 +259,105 @@ copilot_note() {
     "${m:-the session model}" "${e:+; the phase wants effort \`$e\`}" "${e:-high}"
   provider_note copilot
 }
+antigravity_note() {
+  local tier m e effort_flag=""
+  tier="$(policy "$1" antigravity tier)"; m="$(policy "$1" antigravity model)"; e="$(policy "$1" antigravity effort)"
+  [[ -n "$m$e" ]] || return 0
+  if [[ -n "$e" ]]; then
+    case "$m" in
+      *-low|*-medium|*-high|*-xhigh|*-max|gemini-pro-orchestrator*) ;;
+      *) effort_flag=" --effort $e" ;;
+    esac
+  fi
+  printf '> **Model policy.** This phase is tiered `%s`: model `%s`%s. Switch with `/model`%s\n> (or launch `agy%s%s`), and apply any project `.specify/models.yml` override via\n> `~/.sdd/scripts/model-policy.sh --project . get %s antigravity model`.\n\n' \
+    "$tier" "${m:-session-default}" "${e:+ (effort \`$e\`)}" "${e:+ + \`/effort $e\`}" \
+    "${m:+ --model $m}" "$effort_flag" "$1"
+  provider_note antigravity
+}
+
+# antigravity_skill_pointer <name> <description> [sdd] — pointer skill (< 24 KB)
+# carrying the Antigravity delegation preamble and model-policy block inline.
+antigravity_skill_pointer() {
+  local name="$1" desc="$2"
+  desc="${desc//\\/\\\\}"; desc="${desc//\"/\\\"}"
+  printf -- '---\nname: %s\ndescription: "%s"\n---\n\n' "$name" "$desc"
+  cat <<EOF
+# $name
+
+This skill's instructions live in the SDD kit hub. Read
+\`~/.sdd/skills/$name/SKILL.md\` now, in full — to its last line, in as many
+reads as it takes — and follow it as this skill. Relative paths in it
+(\`references/...\`) are relative to that file.
+EOF
+  [[ "${3:-}" == sdd ]] || return 0
+  printf '\n%s\n\n' "$ANTIGRAVITY_PREAMBLE"
+  antigravity_note "${name#sdd-}"
+}
+
+# implement_hard_instructions — shared escalation brief for Codex + Antigravity.
+implement_hard_instructions() {
+  cat <<'EOF'
+You are the SDD kit's escalation implementer, spawned for a task marked
+[hard], a failed-acceptance retry, or a gate follow-up (T###o*/T###a*).
+Work only in the worktree named in your brief; before the first edit,
+`git rev-parse --abbrev-ref HEAD` there must print the spec branch you were
+given — anything else: stop and report, don't edit.
+Implement exactly the quoted task: the smallest change satisfying its
+*Acceptance:* and *Refs:*. Transcribe the plan's pattern anchors and internal
+seams verbatim — never re-derive or redesign them.
+Smallest complete change: reuse the anchor and existing helpers before
+writing anything new; no abstraction, option or dependency the task did not
+ask for. If the ponytail skill is installed, load it first.
+New and changed lines follow the style guide the stack overlay names
+(~/.sdd/templates/style-guides/); project lint/format config and the file
+being edited win, and lines the task does not touch are never restyled.
+Run the task's *Verify:* command and return: the files you changed, the
+command, and its output pasted verbatim. A reply without pasted output is a
+failed task. Unknowns: surface them — never guess silently.
+EOF
+}
+
+# antigravity_subagent_model <role> — map a role's policy tier/model/effort to
+# Antigravity's supported subagent frontmatter values (pro | flash | inherit).
+antigravity_subagent_model() {
+  (( HAVE_POLICY )) || { echo inherit; return 0; }
+  local tier m e
+  tier="$(policy "$1" antigravity tier)"
+  [[ -n "$tier" ]] || { echo inherit; return 0; }
+  m="$(policy "$1" antigravity model)"
+  e="$(policy "$1" antigravity effort)"
+  [[ "$m" == "inherit" ]] && { echo inherit; return 0; }
+  if [[ -n "$m" ]]; then
+    case "$m" in
+      *flash*|*-mini|*-mini-*|*lite*|*haiku*) echo flash; return 0 ;;
+      *hydrogen*)
+        if [[ "$e" == "low" ]]; then echo flash; return 0; fi ;;
+      *neon*|*carbon*|*pro*|*opus*) echo pro; return 0 ;;
+    esac
+    case "$e" in
+      high|xhigh|max) echo pro; return 0 ;;
+    esac
+    [[ "$tier" == "recon" ]] && { echo flash; return 0; }
+    echo inherit; return 0
+  fi
+  case "$e" in
+    high|xhigh|max) echo pro; return 0 ;;
+  esac
+  case "$tier" in
+    recon) echo flash; return 0 ;;
+    reasoning|implement-hard|security-reviewer|test-engineer) echo pro; return 0 ;;
+  esac
+  echo inherit
+}
+
+# antigravity_subagent_md <name> <ag-model> <tools-csv> <description> <instructions-file>
+antigravity_subagent_md() {
+  local name="$1" ag_model="$2" tools="$3" desc="$4" instr="$5"
+  desc="${desc//\\/\\\\}"; desc="${desc//\"/\\\"}"
+  printf -- '---\nname: %s\ndescription: "%s"\nsubagent: true\nmainAgent: false\nmodel: %s\ntools: [%s]\n---\n\n' \
+    "$name" "$desc" "$ag_model" "$tools"
+  cat "$instr"
+}
 
 # codex_subagent_toml <name> <role> <description> <instructions-file> — one
 # Codex subagent TOML on stdout: kit marker, identity, the role's tier model +
@@ -256,13 +394,15 @@ stamp_frontmatter() {
 }
 
 TOML_MARKER='# Generated by sdd-kit (build-adapters.sh) from models.yml — do not edit.'
+MD_MARKER='<!-- Generated by sdd-kit (build-adapters.sh) -->'
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/sdd-adapters.XXXXXX")"
 generated="$scratch/generated"
+tmp_instr="$scratch/instructions"
 stage=''
 trap 'rm -rf "$scratch"; if [[ -n "$stage" ]]; then rm -f "$stage"; fi' EXIT
 
 publish_adapter() {
-  local dest="$1" marker='<!-- Generated by sdd-kit (build-adapters.sh) -->'
+  local dest="$1" marker="$MD_MARKER"
   if [[ -L "$dest" || -L "${dest%/*}" || ( -e "$dest" && ! -f "$dest" ) ]]; then
     echo "preserved non-regular adapter: $dest" >&2; return 0
   fi
@@ -327,6 +467,13 @@ for skill_dir in "$KIT_DIR"/skills/sdd-*/; do
     skill_pointer "${sk%%|*}" "$phase" "$desc" sdd > "$generated"
     publish_adapter "$out" "${sk%%|*}: $phase"
   done
+
+  if [[ -n "$ANTIGRAVITY_HOME" ]]; then
+    out="$ANTIGRAVITY_HOME/skills/$phase/SKILL.md"
+    mkdir -p "$(dirname "$out")"
+    antigravity_skill_pointer "$phase" "$desc" sdd > "$generated"
+    publish_adapter "$out" "antigravity: $phase"
+  fi
 done
 
 # Non-SDD skills (e.g. architecture skills in skills/): plain adapters — no
@@ -372,6 +519,13 @@ for skill_dir in "$KIT_DIR"/skills/*/; do
     skill_pointer "${sk%%|*}" "$name" "$desc" > "$generated"
     publish_adapter "$out" "${sk%%|*}: $name"
   done
+
+  if [[ -n "$ANTIGRAVITY_HOME" ]]; then
+    out="$ANTIGRAVITY_HOME/skills/$name/SKILL.md"
+    mkdir -p "$(dirname "$out")"
+    antigravity_skill_pointer "$name" "$desc" > "$generated"
+    publish_adapter "$out" "antigravity: $name"
+  fi
 done
 
 # Copilot benefits from local copies of the gate personas (it lists agents by dir).
@@ -428,9 +582,6 @@ fi
 # tier implementer. Generated from the canonical personas + models.yml into
 # each codex home's agents/, pruned by the same kit-marker rule as the tier
 # profiles. A TOML without the marker is user-authored and is never touched.
-if (( ${#CODEX_HOMES[@]} )) && (( HAVE_POLICY )); then
-  tmp_instr="$scratch/instructions"
-fi
 for ch in ${CODEX_HOMES[@]+"${CODEX_HOMES[@]}"}; do
   (( HAVE_POLICY )) || break
   mkdir -p "$ch/agents"
@@ -453,27 +604,9 @@ for ch in ${CODEX_HOMES[@]+"${CODEX_HOMES[@]}"}; do
       skill_body "$persona" > "$tmp_instr"
     else
       # implement-hard has no persona file (on Claude it is a runtime role);
-      # its instructions live here.
+      # its instructions live in implement_hard_instructions.
       desc="SDD kit escalation implementer: [hard] tasks, failed-acceptance retries, and gate follow-ups (T###o*/T###a*)."
-      cat > "$tmp_instr" <<'EOF'
-You are the SDD kit's escalation implementer, spawned for a task marked
-[hard], a failed-acceptance retry, or a gate follow-up (T###o*/T###a*).
-Work only in the worktree named in your brief; before the first edit,
-`git rev-parse --abbrev-ref HEAD` there must print the spec branch you were
-given — anything else: stop and report, don't edit.
-Implement exactly the quoted task: the smallest change satisfying its
-*Acceptance:* and *Refs:*. Transcribe the plan's pattern anchors and internal
-seams verbatim — never re-derive or redesign them.
-Smallest complete change: reuse the anchor and existing helpers before
-writing anything new; no abstraction, option or dependency the task did not
-ask for. If the ponytail skill is installed, load it first.
-New and changed lines follow the style guide the stack overlay names
-(~/.sdd/templates/style-guides/); project lint/format config and the file
-being edited win, and lines the task does not touch are never restyled.
-Run the task's *Verify:* command and return: the files you changed, the
-command, and its output pasted verbatim. A reply without pasted output is a
-failed task. Unknowns: surface them — never guess silently.
-EOF
+      implement_hard_instructions > "$tmp_instr"
     fi
     out="$ch/agents/$name.toml"
     if codex_subagent_toml "$name" "$role" "$desc" "$tmp_instr" > "$generated"; then
@@ -492,6 +625,47 @@ EOF
     esac
   done
 done
+
+# Antigravity custom subagents: generated into ~/.gemini/config/agents/ even
+# when models.yml is absent (falling back to model: inherit) so gates,
+# security-reviewer, scout, test-engineer, and [hard] escalation always run in
+# fresh-context subagents with explicit native tool permissions.
+if [[ -n "$ANTIGRAVITY_HOME" ]]; then
+  mkdir -p "$ANTIGRAVITY_HOME/agents"
+  keep_ag_agents=""
+  RO_TOOLS="read_file, run_command, manage_task, search_web"
+  RW_TOOLS="read_file, edit_file, write_file, run_command, manage_task, search_web"
+  for subagent in \
+    "sdd-opponent|opponent|$RO_TOOLS|$KIT_DIR/agents/opponent.agent.md" \
+    "sdd-reality-check|reality-check|$RO_TOOLS|$KIT_DIR/agents/reality-check.agent.md" \
+    "sdd-security-reviewer|security-reviewer|$RO_TOOLS|$KIT_DIR/agents/security-reviewer.md" \
+    "sdd-scout|explore|$RO_TOOLS|$KIT_DIR/agents/sdd-scout.md" \
+    "sdd-test-engineer|test-engineer|$RW_TOOLS|$KIT_DIR/agents/test-engineer.md" \
+    "sdd-implement-hard|implement-hard|$RW_TOOLS|"; do
+    name="${subagent%%|*}"; rest="${subagent#*|}"
+    role="${rest%%|*}"; rest="${rest#*|}"
+    tools="${rest%%|*}"; persona="${rest#*|}"
+    if [[ -n "$persona" ]]; then
+      desc="$(frontmatter_field "$persona" description)"
+      skill_body "$persona" antigravity > "$tmp_instr"
+    else
+      desc="SDD kit escalation implementer: [hard] tasks, failed-acceptance retries, and gate follow-ups (T###o*/T###a*)."
+      implement_hard_instructions > "$tmp_instr"
+    fi
+    ag_model="$(antigravity_subagent_model "$role")"
+    antigravity_subagent_md "$name" "$ag_model" "$tools" "$desc" "$tmp_instr" > "$generated"
+    keep_ag_agents="$keep_ag_agents $name.md"
+    publish_adapter "$ANTIGRAVITY_HOME/agents/$name.md" "antigravity: subagent $name (model: $ag_model)"
+  done
+  for f in "$ANTIGRAVITY_HOME"/agents/sdd-*.md; do
+    [[ -f "$f" && ! -L "$f" && ! -L "${f%/*}" ]] || continue
+    [[ "$(tail -1 "$f")" == "$MD_MARKER" ]] || continue
+    case " $keep_ag_agents " in
+      *" $(basename "$f") "*) ;;
+      *) rm "$f"; echo "  ${DIM}-${RESET} antigravity: pruned stale subagent $(basename "$f")" ;;
+    esac
+  done
+fi
 
 if (( built == 0 )); then
   echo "  ${DIM}·${RESET} no kit adapters built"

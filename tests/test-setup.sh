@@ -124,4 +124,32 @@ test_doctor_checks_project_model_overlay_and_routing() {
   assert_contains "$OUT" '"ios-implementer" (implement) is not a project agent'
 }
 
+test_doctor_checks_antigravity_adapters_subagents_and_dispatch() {
+  local kit ag_name
+  kit="$(stage)"
+  mkdir -p "$SANDBOX/home/.gemini/config" "$SANDBOX/bin"
+  printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/bin/agy"; chmod +x "$SANDBOX/bin/agy"
+  run_rc 0 in_home env PATH="$SANDBOX/bin:$PATH" bash "$kit/scripts/setup.sh" --no-wizard
+  [[ -f "$SANDBOX/home/.gemini/config/skills/sdd-plan/SKILL.md" ]] || t_fail 'setup missed antigravity skill'
+  for ag_name in sdd-opponent sdd-reality-check sdd-security-reviewer sdd-scout sdd-test-engineer sdd-implement-hard; do
+    [[ -f "$SANDBOX/home/.gemini/config/agents/$ag_name.md" ]] || t_fail "setup missed antigravity subagent $ag_name"
+  done
+  assert_contains "$OUT" 'antigravity: every kit skill present'
+  assert_contains "$OUT" 'antigravity: kit subagents present (6)'
+  assert_contains "$OUT" 'antigravity: delegation preamble wired'
+
+  rm "$SANDBOX/home/.gemini/config/agents/sdd-scout.md"
+  run_rc 0 in_home env PATH="$SANDBOX/bin:$PATH" bash "$kit/scripts/sdd-doctor.sh" --hub-only
+  assert_contains "$OUT" 'antigravity: 1 kit subagent(s) missing'
+
+  printf 'Single-agent adaptation\n' > "$SANDBOX/home/.gemini/config/skills/sdd-implement/SKILL.md"
+  run_rc 0 in_home env PATH="$SANDBOX/bin:$PATH" bash "$kit/scripts/sdd-doctor.sh" --hub-only
+  assert_contains "$OUT" 'antigravity: sdd-implement adapter stale'
+  run_rc 0 in_home env PATH="$SANDBOX/bin:$PATH" bash "$kit/scripts/build-adapters.sh"
+
+  run_rc 0 in_home env PATH="$SANDBOX/bin:$PATH" bash "$kit/scripts/model-policy.sh" set dispatch plan antigravity
+  run_rc 0 in_home env PATH="$SANDBOX/bin:$PATH" bash "$kit/scripts/sdd-doctor.sh" --hub-only
+  assert_contains "$OUT" 'dispatch: plan -> antigravity (adapter present)'
+}
+
 t_run_all

@@ -1,6 +1,6 @@
 # CLI subagent delegation — what each CLI actually does
 
-**Cue:** a spec changes how the kit hands work to a subagent on Codex or Copilot, or relies on a model or effort pin reaching one.
+**Cue:** a spec changes how the kit hands work to a subagent on Codex, Copilot, or Antigravity, or relies on a model or effort pin reaching one.
 
 Empirical, headless probes on installed binaries; transcripts in
 `sdd-kit-public/001`'s `notes/`. Update this file when a CLI version changes
@@ -95,10 +95,27 @@ rollout `turn_context` inspected for effective `sandbox_policy` /
 - Handoffs run as background agents — spawned in parallel when asked — and
   the parent waits and reports each reply.
 
+## Antigravity CLI (agy 1.5.19) — 2026-11-28
+
+**Finding: works** — including explicit native `tools:` enforcement and `pro`/`flash`/`inherit` tier pinning.
+
+- Custom agents = Markdown files with YAML frontmatter in `~/.gemini/config/agents/<name>.md` (personal, shared by Antigravity CLI, Antigravity App 2.0, and IDE extensions) or `<repo>/.agents/agents/<name>.md` (workspace).
+- Setting `subagent: true` and `mainAgent: false` makes them spawnable in parallel via `invoke_subagent` (`TypeName="<name>"`) without appearing in `agy agents` main-agent pickers.
+- **Explicit native `tools:` are honored and required.** An omitted `tools` list falls back to a small read-only default, and misspelled tool names can cause subagents to hang. Verified non-hanging native tool lists:
+  - Read-only (`sdd-opponent`, `sdd-reality-check`, `sdd-security-reviewer`, `sdd-scout`): `tools: [read_file, run_command, manage_task, search_web]` (no `edit_file` or `write_file`). These subagents keep `run_command` to run verification commands, `git diff`, and `rg`; Antigravity does not currently wire a per-agent `PreToolUse` shell guard like Claude's `scout-guard.sh`, so shell read-only discipline relies on the persona instructions.
+  - Read-write (`sdd-test-engineer`, `sdd-implement-hard`): `tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]`.
+- **Per-agent `model:` tiers (`pro`, `flash`, `inherit`) ARE honored — discriminating capture.** From a `gemini-4-hydrogen-low` headless parent (`agy -p ... --output-format stream-json --dangerously-skip-permissions`), spawning both `sdd-probe-ro` (`model: flash`) and `sdd-probe-rw` (`model: pro`) in parallel ran the child sessions on `gemini-4-hydrogen-tiered-high` and `gemini-4-hydrogen-tiered-xhigh` respectively.
+- **Headless `--model` + `--effort` conflict rule:** base model slugs (`--model gemini-4-hydrogen --effort high`) compose cleanly (exit 0); effort-suffixed slugs (`--model gemini-4-hydrogen-medium --effort high`) and fixed-budget Orchestrator slugs (`--model gemini-pro-orchestrator-neon --effort high`) fail with exit 1, so `spec-dispatch.sh` omits `--effort` when `antigravity_model` already fixes effort.
+- **Read-only auth probe:** `agy models </dev/null` exits 0 with 0 turns and 0 tokens when authenticated and exits 1 immediately with `Error: Please sign in to view available models` when unauthenticated (whereas `agy -p /model` hangs 60s waiting for interactive OAuth login when unauthenticated).
+
 ## What this means for the kit
 
 - Codex: gates + escalation run as true subagents (shipped by
   `sdd-kit-public/001` — `build-adapters.sh` generates the TOMLs).
+- Antigravity: gates, `security-reviewer`, `sdd-scout`, `test-engineer`, and
+  `implement-hard` run as true subagents (`build-adapters.sh` generates
+  `~/.gemini/config/agents/sdd-*.md` with native `tools:` and `pro`/`flash`/`inherit`
+  tiers), and `spec-dispatch.sh` dispatches headless `agy -p` runs directly.
 - Copilot: delegation is proven end-to-end, so the persona-pass preamble is a
   choice, not a necessity — wiring the gates/escalation through
   `~/.copilot/agents/` handoffs is a ready follow-up spec. Until it ships,

@@ -222,4 +222,24 @@ test_every_dispatcher_asks_the_script() {
   assert_contains "$(cat "$KIT_DIR/templates/umbrella-guide.md")" '.specify/routing.md'
 }
 
+test_agents_dir_project_agents_resolve() {
+  local p="$SANDBOX/agproj"
+  mkdir -p "$p/.specify" "$p/.agents/agents/ios-agent"
+  printf -- '---\nname: android-agent\nmodel: pro\n---\n' > "$p/.agents/agents/android-agent.md"
+  printf -- '---\nname: ios-agent\n---\n' > "$p/.agents/agents/ios-agent/agent.md"
+  cat > "$p/.specify/routing.md" <<'EOF'
+| Signal | Implement | Review |
+|---|---|---|
+| `apps/android/**` | `android-agent` | |
+| `apps/ios/**` | `ios-agent` | |
+EOF
+  run_rc 0 "$ROUTE" check "$p"
+  assert_contains "$OUT" 'project routing valid (2 row(s)'
+  assert_contains "$OUT" "project agent 'ios-agent' pins no model:"
+  run_rc 0 "$ROUTE" match "$p" implement apps/android/Main.kt
+  assert_eq "agent	android-agent	$p/.agents/agents/android-agent.md	apps/android/**" "$OUT"
+  run_rc 0 "$ROUTE" match "$p" implement apps/ios/App.swift
+  assert_eq "agent	ios-agent	$p/.agents/agents/ios-agent/agent.md	apps/ios/**" "$OUT"
+}
+
 t_run_all

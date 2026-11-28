@@ -87,12 +87,13 @@ dispatch_fixture() { # <models.yml body> <provider stdout> <provider stderr> <ex
   DISPATCH_PROVIDER_STDOUT="$provider_stdout"
   DISPATCH_PROVIDER_STDERR="$provider_stderr"
   DISPATCH_PROVIDER_EXIT="$provider_exit"
-  mkdir -p "$DISPATCH_KIT" "$DISPATCH_HOME/.codex/skills/sdd-plan" "$DISPATCH_BIN"
+  mkdir -p "$DISPATCH_KIT" "$DISPATCH_HOME/.codex/skills/sdd-plan" "$DISPATCH_HOME/.gemini/config/skills/sdd-plan" "$DISPATCH_BIN"
   # The kit's scripts as the input identity enumerates them (copy_kit's directory selector), so a
   # developer's ignored entry under scripts/ never arrives (O-015 second review).
   copy_kit "$KIT_DIR" "$DISPATCH_KIT" scripts || t_fail 'AC-003: cannot stage the kit scripts for the dispatch fixture'
   printf '%s\n' "$policy" > "$DISPATCH_KIT/models.yml"
   : > "$DISPATCH_HOME/.codex/skills/sdd-plan/SKILL.md"
+  : > "$DISPATCH_HOME/.gemini/config/skills/sdd-plan/SKILL.md"
   cat > "$DISPATCH_BIN/provider-stub" <<'EOF'
 #!/usr/bin/env bash
 set -u
@@ -124,6 +125,12 @@ case "$provider" in
     exit_code="${DISPATCH_COPILOT_EXIT:-0}"
     write_plan="${DISPATCH_COPILOT_SUCCESS_PLAN:-0}"
     ;;
+  agy)
+    stdout="${DISPATCH_ANTIGRAVITY_STDOUT:-}"
+    stderr="${DISPATCH_ANTIGRAVITY_STDERR:-}"
+    exit_code="${DISPATCH_ANTIGRAVITY_EXIT:-0}"
+    write_plan="${DISPATCH_ANTIGRAVITY_SUCCESS_PLAN:-0}"
+    ;;
 esac
 printf '%s\n' "$stdout"
 printf '%s\n' "$stderr" >&2
@@ -147,6 +154,7 @@ EOF
   cp "$DISPATCH_BIN/provider-stub" "$DISPATCH_BIN/codex"
   cp "$DISPATCH_BIN/provider-stub" "$DISPATCH_BIN/claude"
   cp "$DISPATCH_BIN/provider-stub" "$DISPATCH_BIN/copilot"
+  cp "$DISPATCH_BIN/provider-stub" "$DISPATCH_BIN/agy"
   cat > "$DISPATCH_KIT/scripts/spec-resume.sh" <<'EOF'
 #!/usr/bin/env bash
 if [[ -n "${DISPATCH_RESUME_ARGV:-}" ]]; then
@@ -166,6 +174,7 @@ case "$1" in
   codex) exit_code="${DISPATCH_READY_CODEX_EXIT:-99}"; message="${DISPATCH_READY_CODEX_MESSAGE:-codex not ready}" ;;
   claude) exit_code="${DISPATCH_READY_CLAUDE_EXIT:-99}"; message="${DISPATCH_READY_CLAUDE_MESSAGE:-claude not ready}" ;;
   copilot) exit_code="${DISPATCH_READY_COPILOT_EXIT:-99}"; message="${DISPATCH_READY_COPILOT_MESSAGE:-copilot not ready}" ;;
+  antigravity) exit_code="${DISPATCH_READY_ANTIGRAVITY_EXIT:-99}"; message="${DISPATCH_READY_ANTIGRAVITY_MESSAGE:-antigravity not ready}" ;;
 esac
 printf '%s\n' "$message"
 exit "$exit_code"
@@ -175,7 +184,7 @@ EOF
 printf 'scheduler %s\n' "$*" >> "$DISPATCH_SEAM_LOG"
 exit 99
 EOF
-  chmod +x "$DISPATCH_BIN/codex" "$DISPATCH_BIN/claude" "$DISPATCH_BIN/copilot" \
+  chmod +x "$DISPATCH_BIN/codex" "$DISPATCH_BIN/claude" "$DISPATCH_BIN/copilot" "$DISPATCH_BIN/agy" \
     "$DISPATCH_KIT/scripts/spec-resume.sh" "$DISPATCH_KIT/scripts/spec-dispatch-ready.sh" "$DISPATCH_SCHEDULER"
   DISPATCH_SPEC="$(make_spec_dir)"
   cat >> "$DISPATCH_SPEC/STATUS.md" <<'EOF'
@@ -466,17 +475,22 @@ test_AC_004_and_AC_005_park_policy_replays_original_dispatch_once_per_retry() {
 # deliberately real executables on PATH; only the authentication step is
 # replaced through the documented test seam.
 ready_fixture() { # <cli> <role> <auth exit>
-  local cli="$1" role="$2" auth_rc="$3" home="$SANDBOX/home" bindir="$SANDBOX/bin"
+  local cli="$1" role="$2" auth_rc="$3" home="$SANDBOX/home" bindir="$SANDBOX/bin" bin_name
+  case "$cli" in
+    antigravity) bin_name="agy" ;;
+    *) bin_name="$cli" ;;
+  esac
   mkdir -p "$bindir" "$home"
-  cat > "$bindir/$cli" <<'EOF'
+  cat > "$bindir/$bin_name" <<'EOF'
 #!/usr/bin/env bash
 exit 0
 EOF
-  chmod +x "$bindir/$cli"
+  chmod +x "$bindir/$bin_name"
   case "$cli" in
     claude) mkdir -p "$home/.claude/skills/sdd-$role"; : > "$home/.claude/skills/sdd-$role/SKILL.md" ;;
     codex) mkdir -p "$home/.codex/skills/sdd-$role"; : > "$home/.codex/skills/sdd-$role/SKILL.md" ;;
     copilot) mkdir -p "$home/.copilot/agents"; : > "$home/.copilot/agents/sdd-$role.agent.md" ;;
+    antigravity) mkdir -p "$home/.gemini/config/skills/sdd-$role"; : > "$home/.gemini/config/skills/sdd-$role/SKILL.md" ;;
   esac
   cat > "$SANDBOX/auth-checker" <<EOF
 #!/usr/bin/env bash
@@ -506,7 +520,7 @@ test_readiness_follows_the_cli_selected_home() {
 
 test_AC_006_and_AC_009_readiness_requires_binary_adapter_and_authentication() {
   local cli
-  for cli in claude codex copilot; do
+  for cli in claude codex copilot antigravity; do
     ready_fixture "$cli" implement 0
     run_rc 0 run_ready "$cli" implement
     assert_contains "$OUT" "$cli ready for implement" "AC-006: $cli becomes fallback-ready only after every seam passes"
@@ -530,6 +544,19 @@ test_AC_006_and_AC_009_readiness_requires_binary_adapter_and_authentication() {
     SDD_DISPATCH_AUTH_CHECKER="$SANDBOX/auth-checker" \
     "$(command -v bash)" "$SCRIPTS/spec-dispatch-ready.sh" copilot implement
   assert_contains "$OUT" "binary not on PATH" "AC-009: missing binary is named"
+
+  rm -rf "$SANDBOX/home/.gemini"
+  ready_fixture antigravity implement 0
+  rm -rf "$SANDBOX/home/.gemini/config/skills/sdd-implement"
+  run_rc 1 run_ready antigravity implement
+  assert_contains "$OUT" "missing implement adapter" "AC-009: missing antigravity adapter is reported"
+
+  mkdir -p "$SANDBOX/home/.gemini/config/skills/sdd-implement"
+  : > "$SANDBOX/home/.gemini/config/skills/sdd-implement/SKILL.md"
+  run_rc 1 env HOME="$SANDBOX/home" PATH="$SANDBOX/empty" \
+    SDD_DISPATCH_AUTH_CHECKER="$SANDBOX/auth-checker" \
+    "$(command -v bash)" "$SCRIPTS/spec-dispatch-ready.sh" antigravity implement
+  assert_contains "$OUT" "binary not on PATH" "AC-009: missing agy binary is named"
 }
 
 test_AC_006_auth_checker_override_does_not_bypass_binary_or_adapter_checks() {
@@ -1113,6 +1140,30 @@ test_cron_failed_read_and_concurrent_writers_preserve_other_entries() {
   run_rc 1 run_scheduler remove ab
   run_rc 1 run_scheduler add new 1704067201 "$SANDBOX/state"
   run_rc 0 cmp "$SANDBOX/before" "$SCHEDULER_CRONTAB"
+}
+
+test_antigravity_usage_limit_classify_and_failover() {
+  local capture
+  run_rc 1 classify antigravity ordinary-limit-word.txt
+  assert_eq "none" "$OUT" "antigravity returns none when no pattern matches"
+
+  dispatch_fixture $'tiers:\nroles:\non_limit:\n  long: delegate\n  fallback: [antigravity]' \
+    'codex standard output' "You've hit your usage limit. Try again at 2099-01-01 00:00" 42
+  export DISPATCH_PROVIDER_STDOUT DISPATCH_PROVIDER_STDERR DISPATCH_PROVIDER_EXIT
+  export DISPATCH_READY_ANTIGRAVITY_EXIT=0 DISPATCH_READY_ANTIGRAVITY_MESSAGE='antigravity ready for plan'
+  export DISPATCH_ANTIGRAVITY_STDOUT='antigravity completed plan' DISPATCH_ANTIGRAVITY_STDERR=''
+  export DISPATCH_ANTIGRAVITY_EXIT=0 DISPATCH_ANTIGRAVITY_SUCCESS_PLAN=1
+  export DISPATCH_PROMPT_LOG="$SANDBOX/prompt"
+
+  run_rc 0 run_dispatch
+  assert_contains "$OUT" 'plan.md updated:' "antigravity fallback returns through the plan verifier"
+  assert_contains "$(cat "$DISPATCH_PROMPT_LOG.agy")" 'active_tool: antigravity' "prompt tells fallback provider its active tool is antigravity"
+  assert_not_contains "$(cat "$DISPATCH_PROMPT_LOG.agy")" '.codex/skills/sdd-plan' "antigravity fallback is not pointed at codex's adapter"
+  capture="$(dispatch_capture)" || t_fail "antigravity fallback capture was written"
+  assert_contains "$(cat "$capture")" 'Fallback selected: antigravity' "ordered selection reaches antigravity"
+  assert_contains "$(cat "$capture")" 'Dispatched plan -> antigravity (attempt 2)' "antigravity runs as attempt 2"
+  assert_contains "$(cat "$DISPATCH_SPEC/STATUS.md")" 'delegated role=plan kind=long from=codex to=antigravity reset=' \
+    "STATUS.md records failover from codex to antigravity"
 }
 
 t_run_all

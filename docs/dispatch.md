@@ -16,7 +16,7 @@ dispatch:
 When a phase skill sees its role mapped to a different CLI, it offers
 **`scripts/spec-dispatch.sh <role> <spec-dir>`** — the one dispatcher. It runs
 the target CLI headlessly (`codex exec` inside its workspace-write sandbox /
-`copilot -p --agent sdd-<phase>` / `claude -p`) with the phase's model from
+`copilot -p --agent sdd-<phase>` / `claude -p` / `agy -p --dangerously-skip-permissions`) with the phase's model from
 the same policy, in the right working root (for implement it pre-cuts the
 spec worktree and runs the guard first), captures the final message into the
 spec's `notes/`, flips `active_tool:` in STATUS.md, and **verifies the
@@ -34,11 +34,12 @@ non-interactive by contract — the prompt forbids asking questions; unknowns be
 setups: omit `dispatch:` entirely — nothing changes.** Each mapped CLI must be
 installed and authenticated; `sdd-doctor.sh` and `model-policy.sh check` flag
 mappings this machine can't honor. The run uses the target CLI's home from the
-caller's environment (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, else that CLI's
-default) and prints it — with several accounts, export the one you mean. The
-example policy ships no active `dispatch:` map, and the Codex/Copilot adapters
-keep a session on its own provider: "follow the model policy" there means that
-CLI's models, and another provider is reached only through this script.
+caller's environment (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `~/.gemini/config` for
+Antigravity, else that CLI's default) and prints it — with several accounts,
+export the one you mean. The example policy ships no active `dispatch:` map, and
+the Codex/Copilot/Antigravity adapters keep a session on its own provider:
+"follow the model policy" there means that CLI's models, and another provider is
+reached only through this script.
 
 ## Graph and loop (control flow lives in scripts)
 

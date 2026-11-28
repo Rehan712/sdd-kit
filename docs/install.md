@@ -70,17 +70,20 @@ How far each tool goes:
 |---|---|---|---|
 | Claude Code | native, stamped | separate subagents | per skill and agent |
 | Codex | generated adapters | separate subagents | per-tier profiles |
+| Antigravity | generated pointers + custom subagents | separate subagents | per-phase `--model`/`--effort` (`agy`); subagent `pro`/`flash`/`inherit` tiers |
 | Copilot CLI | generated agents | review passes in the same session | model pinned per agent |
-| Cursor, Antigravity | generated pointers to the hub's skill files | review passes in the same session | none — the session's model |
+| Cursor | generated pointers to the hub's skill files | review passes in the same session | none — the session's model |
 
-Cursor and Antigravity support is new. Each generated skill is a short file
-that sends the session to the canonical one under `~/.sdd/skills/` — Antigravity
-loads only the first 24000 bytes of a skill, which `sdd-implement` exceeds.
-Antigravity's CLI was seen loading them; Cursor's loader was not exercised
-(the skills follow its documented naming rules). No spec has been run end to
-end on either. Cursor also loads `~/.claude/skills` and
-`~/.codex/skills`, so on a machine with those homes it lists the SDD skills
-more than once — use the copy under `~/.cursor/skills`.
+Antigravity gets pointer skills in `~/.gemini/config/skills/` (kept under
+Antigravity's 24,000-byte per-skill load limit while pointing to the full
+canonical files under `~/.sdd/skills/`) plus six custom subagents in
+`~/.gemini/config/agents/` (`sdd-opponent`, `sdd-reality-check`,
+`sdd-security-reviewer`, `sdd-scout`, `sdd-test-engineer`, `sdd-implement-hard`)
+with explicit native `tools:` and policy-derived `model:` tiers (`pro`/`flash`/`inherit`).
+Cursor gets pointer skills under `~/.cursor/skills/`. Cursor's loader was not
+exercised (the skills follow its documented naming rules) and it also loads
+`~/.claude/skills` and `~/.codex/skills`, so on a machine with those homes it
+lists the SDD skills more than once — use the copy under `~/.cursor/skills`.
 
 Per project, one-time: create `.specify/stack.yml` (the skills do this for you on
 first `/sdd:specify` if it's missing):
