@@ -123,7 +123,7 @@ Tell the user:
   (plan → tasks → implement → PR, no further check-ins; only offer it when
   the spec is accepted with zero `[NEEDS CLARIFICATION]` markers).
 
-## Grounding rules — non-negotiable
+## Grounding
 
 1. Never write a path, ID, or verdict from memory — only from a file read or command run this session.
 2. Re-read the exact artifact lines before acting on them.

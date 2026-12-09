@@ -157,10 +157,12 @@ ANTIGRAVITY_PREAMBLE='> **Antigravity adaptation.** Wherever this skill says to 
 >   distinct review pass and over-correct toward suspicion. Never skip a gate.
 > - **Security pass (`security-reviewer`)** — delegate to `sdd-security-reviewer` (read-only).
 >   If absent, read `~/.sdd/agents/security-reviewer.md` and run its checklist yourself.
-> - **Scouts (`sdd-scout`)** — delegate read-only recon (search, docs, log digests) to
->   `sdd-scout` (`model: flash`, read-only tools — search with `rg` when installed, else `grep`;
->   cite `path:line`, name unknowns). If absent, use `research` or do recon yourself.
-> - **Tests (`test-engineer`)** — delegate Tests-stage / test-design tasks to `sdd-test-engineer`.
+> - **Scouts (`sdd-scout`)** — use `sdd-scout` (`model: flash`, read-only tools — search with `rg`
+>   when installed, else `grep`; cite `path:line`, name unknowns) when recon pays (broad search,
+>   log digests, unfamiliar APIs); do 1–2 known-path lookups directly. If absent, use `research`
+>   or do recon yourself.
+> - **Tests (`test-engineer`)** — use `sdd-test-engineer` when writing a new acceptance-test suite
+>   or wiring a test harness; add straightforward tests alongside the code directly.
 > - **Escalation** — any `[hard]` task, failed-acceptance retry, or gate follow-up (`T###o*`/`T###a*`)
 >   is delegated to `sdd-implement-hard` (`model: pro`, fresh context + escalation brief). If
 >   absent, do it yourself and say so in the task notes.
@@ -182,7 +184,7 @@ ANTIGRAVITY_PREAMBLE='> **Antigravity adaptation.** Wherever this skill says to 
 # skill_pointer <cli> <name> <description> [sdd] — a skill-only CLI's adapter:
 # a short SKILL.md that sends the session to the canonical file in the hub
 # rather than embedding it. Antigravity loads only the first 24000 bytes of a
-# skill body, which sdd-implement exceeds, and a pointer cannot go stale. With
+# skill body, which large skills can approach or exceed, and a pointer cannot go stale. With
 # `sdd`, the persona-pass rules follow. The description is written as a
 # double-quoted YAML scalar: several contain `: `, which a strict parser
 # rejects in a plain one.

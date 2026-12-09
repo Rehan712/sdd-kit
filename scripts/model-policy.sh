@@ -145,7 +145,7 @@ if [[ -n "$PROJECT_ARG" ]]; then
   fi
 fi
 
-KNOWN_ROLES="specify plan tasks implement implement-hard review retro onboard go orchestrator opponent reality-check security-reviewer test-engineer stack-expert explore"
+KNOWN_ROLES="specify plan tasks implement implement-hard review retro onboard go audit orchestrator opponent reality-check security-reviewer test-engineer stack-expert explore"
 
 # Flatten a policy file to TSV:
 #   tier<TAB><name><TAB><key><TAB><value>

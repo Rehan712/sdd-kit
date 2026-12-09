@@ -51,6 +51,8 @@ test_guard_allows_search_read_and_named_test_commands() {
   allowed 'aws s3 ls s3://bucket/'
   allowed 'gh api repos/o/r/pulls/3/comments'
   allowed 'npx vitest run'
+  allowed 'bash ~/.sdd/scripts/spec-report.sh list .specify/specs/001-x'
+  allowed 'bash ~/.sdd/scripts/spec-report.sh count .specify/specs/001-x'
 }
 
 # Only the command is judged. The description is prose the model writes for
@@ -105,6 +107,7 @@ test_guard_blocks_kit_state_scripts() {
   blocked '~/.sdd/scripts/spec-status.sh --file spec.md set specs/001-x status accepted'
   blocked 'bash scripts/spec-pr.sh specs/001-x'
   blocked 'bash scripts/new-spec.sh "a feature"'
+  blocked 'bash ~/.sdd/scripts/spec-report.sh add .specify/specs/001-x --kind env --summary hi'
 }
 
 test_guard_blocks_file_mutation_installs_and_deploys() {

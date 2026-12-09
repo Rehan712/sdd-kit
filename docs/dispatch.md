@@ -52,15 +52,29 @@ are scripted:
   are all `[x]` and whose *Files:* cannot collide. The orchestrator dispatches
   exactly those rows; `sdd-analyze.sh` fails a dangling or circular
   dependency before implementation starts.
-- **When to stop** — `spec-loop.sh <spec-dir>` runs implement as a loop of
-  fresh sessions, one task each, instead of one session that carries every
-  finished task in its context. State is on disk (`tasks.md`, STATUS, the
-  spec branch), so a killed loop resumes by being run again. It stops at the
+- **When to stop** — `spec-loop.sh <spec-dir>` runs implement as a headless
+  loop driven by disk state (`tasks.md`, STATUS, the spec branch), so a killed
+  loop resumes by being run again. Default `--granularity task` runs one fresh
+  session per task; pass `--granularity stage` on frontier models with
+  compaction to run a whole stage in one warm session (keeping working state
+  and prompt cache warm while gates still run isolated one at a time). Pass
+  `--time-budget <seconds>` to give each session its real remaining wall-clock
+  budget and stop cleanly (exit 9) when elapsed ≥ budget. It also stops at the
   first Ship task (the PR stays yours), after two sessions that tick nothing
   and open nothing (exit 1), at `--max-iterations` (exit 8), or when the
   dispatcher refuses or parks the run. It needs a CLI to dispatch to: the
   `dispatch:` map or `--to <cli>` (the CLI you are on works too). Gate rounds
   stay capped by `spec-gate.sh`; umbrella specs stay interactive.
+- **Resource signals, telemetry, and friction reporting** — `spec-dispatch.sh`
+  passes each unattended run its real date, resolved verification policy,
+  optional `--time-budget`, and the `spec-report.sh add` command so agents can
+  record broken tooling, missing credentials, or environment defects (secret
+  patterns refused; deduplicated into `notes/verification/harness-reports.jsonl`).
+  Each run appends a compact secret-free row to `notes/verification/telemetry.jsonl`
+  (CLI, model, effort, scope, exit, elapsed seconds, output bytes — never
+  fabricating token counts). Both files live under `notes/verification/`, so
+  they never invalidate verification fingerprints, and both feed `/sdd:retro`
+  and `/sdd:audit`.
 
 ## When a provider hits its usage limit
 

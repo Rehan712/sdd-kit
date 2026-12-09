@@ -89,6 +89,8 @@ hit "${SH}(spec-(run|gate|task|pr|worktree|dispatch|loop|resume|resume-scheduler
   && deny 'a kit script that records state'
 hit "${SH}spec-status\\.sh[^;&|]*[[:space:]]set${END}" \
   && deny 'spec-status.sh set'
+hit "${SH}spec-report\\.sh[^;&|]*[[:space:]]add${END}" \
+  && deny 'spec-report.sh add'
 
 hit "(rm|rmdir|mv|cp|touch|mkdir|dd|truncate|tee|chmod|chown|ln)${END}" \
   && deny 'changing files'

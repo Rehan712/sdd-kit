@@ -74,7 +74,7 @@ acceptance state. A model-written summary cannot replace a captured run.
   Stripe code — load it before the first edit: on its vendor's API and
   current behaviour it outranks the overlay and your memory. Load only what
   the task touches; the plan's decisions and ponytail still bound the change.
-- **Recon goes to the scout.** A repo-wide sweep, a docs lookup or a long log
+- **Use sdd-scout when recon pays.** A repo-wide sweep, a docs lookup or a long log
   is one narrow question to an `sdd-scout` (Agent tool — read-only, cheap
   tier) when your session can spawn it; otherwise search with `rg` yourself.
   A lookup one command answers is not worth a spawn. Re-read what a scout

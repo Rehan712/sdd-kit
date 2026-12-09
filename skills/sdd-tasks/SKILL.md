@@ -175,7 +175,7 @@ actually checked instead of only validating the earlier planning artifact.
 Path, task count + parallelizable count, any tasks needing user input, next:
 `/sdd:implement` (or `/sdd:implement T001`).
 
-## Grounding rules — non-negotiable
+## Grounding
 
 1. Never write a path, ID, or verdict from memory — only from a file read or command run this session.
 2. Re-read the exact artifact lines before acting on them.

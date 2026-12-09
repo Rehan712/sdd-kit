@@ -67,7 +67,7 @@ on any ambiguity. Project root via `~/.sdd/scripts/project-detect.sh`.
 - `STATUS.md` first — phase, settled decisions (don't relitigate), open questions.
 - `spec.md`. If its status is still `draft`, confirm with the user the spec is
   final, then `~/.sdd/scripts/spec-status.sh --file spec.md set <dir> status accepted`.
-  Any `[NEEDS CLARIFICATION: …]` markers: resolve with the user BEFORE
+  Any `[NEEDS CLARIFICATION: …]` markers: resolve with the user before
   designing; remove each as answered and log it in STATUS Decisions.
 - `~/.sdd/constitution.md` + `<project>/.specify/constitution.md` (if present).
 - Stack tags: `<project>/.specify/stack.yml`, else the project's registry
@@ -104,26 +104,27 @@ alias and effort as `model`/`effort` on every spawn of the role's agent in
 steps 3, 4 and 7 (`stack-expert` = any `*-expert`, `explore` = `sdd-scout`,
 `opponent` by name; `-` → omit that param). Prints nothing → nothing to pass.
 
-Pick the expert per stack tag from **`~/.sdd/templates/stack-routing.md`**
-(§Planning consultation). Multi-stack work: consult each relevant expert **in
-parallel** via the Agent tool — each returns its stack's considerations, file
-paths, and risks. Don't bypass them even if you "already know"; the agents
-encode lessons the overlay doesn't.
+Pick matching experts per stack tag from **`~/.sdd/templates/stack-routing.md`**
+(§Planning consultation). Consult them **in parallel** via the Agent tool when
+the spec touches unfamiliar, high-risk, or multi-stack surfaces where their
+judgment adds value beyond the overlay and official skill. For straightforward
+single-stack designs already covered by the overlay and official skill, read the
+overlay and expert persona's refusals directly to avoid cold-start duplicate
+reads.
 
 ### 4. Explore the codebase
 
-Agent tool, `subagent_type: sdd-scout` — the kit's read-only scout, pinned to
-the `explore` role's tier by the model policy (no `model` param unless the
-project overrides `explore` — step 3). One narrow
-question per scout, sent in parallel in one message: existing patterns to
-reuse, code this change must modify, contracts it must respect, the exact
-test/lint/build commands. Don't pre-decide — let exploration inform the
-design. `sdd-scout` not registered in this session → `subagent_type: Explore`.
+Explore what the design depends on: existing patterns to reuse, code this change
+must modify, contracts it must respect, and the exact test/lint/build commands.
+Use `sdd-scout` (Agent tool, pinned to `explore`; fallback: `Explore`, no `model`
+param unless the project overrides `explore`) in parallel for broad/unfamiliar
+sweeps, multi-repo searches, or large docs lookups whose raw output would bloat
+your context. For targeted files you already know you need to read in full, read
+them directly instead of paying for a scout plus a re-read.
 
-**Scouts locate; you verify.** Scouts run on a cheaper tier —
-before a file path, hook point, or "no change needed" claim from a report
-becomes part of the design, re-read that code first-hand this session. A
-misread inherited into plan.md poisons every downstream phase.
+**Scouts locate; you verify.** Whenever a scout reports a file path, hook point,
+or "no change needed" claim, re-read that code first-hand before it enters
+`plan.md`.
 
 ### 5. Draft the plan
 
@@ -225,7 +226,7 @@ Path to `plan.md`; the plan-review verdict and how many findings were folded
 in; 3 bullets (approach, biggest risk, deploy strategy); next:
 `/sdd:tasks`.
 
-## Grounding rules — non-negotiable
+## Grounding
 
 1. Never write a path, ID, or verdict from memory — only from a file read or command run this session.
 2. Re-read the exact artifact lines before acting on them.

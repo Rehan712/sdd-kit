@@ -33,27 +33,38 @@ asked **first** — §Project routing, below.
 project's stack tags (`.specify/stack.yml`); among those, the row with the more
 specific signal (an exact filename beats a glob beats a language) wins.
 
+### When to delegate vs work directly
+
+Delegate implementation tasks to a specialist subagent when it adds value:
+parallel `[P]` batches, model-tier cost savings or `[hard]` escalation
+(`models.yml`), project-local custom agents, or large multi-file tasks needing
+isolated context. For a small single-task edit with no project-local agent and
+no model-tier split, working directly from the brief, overlay, and expert
+persona's refusals avoids cold-start duplicate reads. Adversarial gates
+(`opponent`, `reality-check`) and `security-reviewer` always stay isolated.
+
 ## Gates and cross-cuts (never self-run — always via the Agent tool)
 
 | Task | Agent |
 |---|---|
 | Opponent gate (under `## Reality Check`, `Agent:` → `opponent.agent.md`) | `opponent` |
 | Reality-check gate (under `## Reality Check`, `Agent:` → a reality-check persona) | `reality-check` for the hub default; project-local personas run as `general-purpose` with the persona text leading the dossier |
-| Security pass — triggers listed in `agents/security-reviewer.md` ("When you're invoked" is THE list) | `security-reviewer` (read-only; CRITICAL/HIGH block, MEDIUM/LOW log). Per task: `Scope: task`, the checklist. Once before the first opponent round: `Scope: branch`, which adds the built-in `security-review` |
+| Security pass — triggers listed in `agents/security-reviewer.md` ("When you're invoked" is THE list) | `security-reviewer` (read-only; CRITICAL/HIGH block, MEDIUM/LOW log). Orchestrated `--all` runs consolidate to the single branch-wide `Scope: branch` pass before opponent round 1 (adding built-in `security-review`), reserving mid-run `Scope: task` passes for foundational trust-boundary changes; single-task runs use `Scope: task` |
 | Stripe integration code (a `stripe` dependency, Checkout, webhooks, Connect, billing) — no overlay of its own | the stack expert whose files the task names, with the `stripe-best-practices` skill loaded; webhook and key handling trip the security pass |
 | A new screen, page or component, or a visual/interaction decision | the UI stack expert (`nextjs-expert` / `react-expert` / `expo-rn-expert`) with `ui-ux-pro-max` and the persisted `design-system/` |
 
-## Read-only recon (never the session model's job when a scout exists)
+## Read-only recon (use a scout when it pays)
 
 | Work | Agent |
 |---|---|
-| Codebase search, docs lookup, running a named test/lint/build command, digesting a log (`notes/ci.md`, a long suite output) | `sdd-scout` — no Edit/Write tools, a Bash guard (`scripts/scout-guard.sh`) that refuses the common writes (a backstop, not a sandbox), pinned to the `explore` role's tier; one narrow question per scout, parallel in one message. Its findings are leads: re-read first-hand before they enter a plan or a fix. |
+| Broad codebase sweeps, docs lookups, running a named test/lint/build command, digesting a long log (`notes/ci.md`, a large suite output) | `sdd-scout` — no Edit/Write tools, a Bash guard (`scripts/scout-guard.sh`) that refuses the common writes (a backstop, not a sandbox), pinned to the `explore` role's tier; one narrow question per scout, parallel in one message. Its findings are leads: re-read first-hand before they enter a plan or a fix. |
 
-Who sends scouts: `/sdd:plan`, `/sdd:onboard`, `/sdd:review`, `/sdd:implement`
-(single-task recon and failed-acceptance log digests), the orchestrator (log
-digests) and the stack experts themselves for a sweep, a docs lookup or a long
-log. Not the gates: an adversarial verdict does not rest on a recon-tier
-"nothing else calls this". A lookup one command answers is not worth a spawn.
+Who sends scouts: `/sdd:plan`, `/sdd:onboard`, `/sdd:review`, `/sdd:implement`,
+the orchestrator, and the stack experts — whenever raw search output, docs, or
+long logs would bloat context or benefit from the cheaper `recon` tier. Do
+small targeted reads directly instead of paying for a scout plus a re-read. Not
+the gates: an adversarial verdict does not rest on a recon-tier "nothing else
+calls this".
 
 The three tiers, by what the work can cost you: **read-only → `sdd-scout`
 (recon tier)**, **writing code → stack experts (implementation tier)**,

@@ -18,19 +18,19 @@ The mapping is the **model policy**:
   **tiers** (a model + reasoning effort per CLI) and maps **roles** to tiers.
   Shipped defaults: `reasoning` = Claude `opus (xhigh)` / Codex `gpt-6.1-sol (xhigh)`
   / Copilot `claude-opus-4.8` / Antigravity `gemini-4-neon (high)`; `implementation` =
-  `sonnet (high)` / `gpt-6.1-terra (high)` / `claude-sonnet-4.5` / `gemini-4-hydrogen (medium)`;
+  `sonnet (high)` / `gpt-6.1-terra (high)` / `gpt-6.1-terra` / `gemini-4-hydrogen (medium)`;
   `recon` = Claude `haiku (medium)` / Codex & Copilot `gpt-6-luna (medium)` /
   Antigravity `gemini-4-hydrogen (low)` for the read-only scout.
   Provider model ids are retired over time — if a default no longer launches
-  on your CLI, `model-policy.sh update <role> <model> --cli <cli>` swaps it. Roles: `specify` `plan` `tasks` `retro` `orchestrator`
+  on your CLI, `model-policy.sh update <role> <model> --cli <cli>` swaps it. Roles: `specify` `plan` `tasks` `review` `retro` `orchestrator`
   `opponent` `reality-check` `security-reviewer` `test-engineer`
   `implement-hard` → reasoning (test-engineer because tests are the AC binding
-  every gate trusts; `implement-hard` is the escalation role — `[hard]`-tagged
+  every gate trusts; `audit` → reasoning for `/sdd:audit`; `implement-hard` is the escalation role — `[hard]`-tagged
   tasks, failed-acceptance retries, and gate follow-ups dispatch on it instead
   of repeating a failure at the tier that produced it; on Claude it is passed
   as the model's alias family plus the tier's effort, so a pinned
   `claude-opus-5-5` escalates as `opus`, and a hard tier that is the same
-  model at a higher effort still changes the retry); `implement` `stack-expert` `onboard` `review` → implementation;
+  model at a higher effort still changes the retry); `implement` `stack-expert` `onboard` → implementation;
   `explore` (the `sdd-scout` agent) → recon. All
   of it is editable — add tiers, remap roles, or delete `models.yml` to run
   everything on the session model.
@@ -119,9 +119,9 @@ entirely and use `model-policy.sh update`/`set`, which does all of that for
 you. `sdd-doctor.sh` flags a stale or missing build, and validates the policy
 file.
 
-Everything that writes code sends its read-only work down a tier: `/sdd:plan`,
-`/sdd:onboard`, `/sdd:review` and `/sdd:implement` fan scouts out for
-searches, docs lookups and log digests, and the stack experts do the same for
-a sweep or a long log — one narrow question per scout, re-read first-hand
-before it shapes a plan or an edit. The gates do not: an adversarial verdict
-never rests on a recon-tier "nothing else calls this".
+Code-writing phases use `sdd-scout` when recon pays — broad sweeps, docs
+lookups, and long logs that would bloat context or save cost on the `recon`
+tier (one narrow question per scout, re-read first-hand before it shapes a plan
+or an edit), while doing targeted reads directly. The gates never delegate
+recon: an adversarial verdict does not rest on a recon-tier "nothing else calls
+this".

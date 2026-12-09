@@ -9,7 +9,8 @@ From inside any registered project (including its `<repo>.worktrees/*` checkouts
 | 3. Break into tasks | `/sdd:tasks` | `tasks.md` — commit-sized tasks, each with files + acceptance check + refs; validated by `sdd-analyze.sh` |
 | 4. Execute | `/sdd:implement` | Code changes in a `spec/NNN-slug` worktree, checkboxes ticked (`spec-task.sh` — tick + evidence atomically), gates run |
 | 5. Drive the PR home | `/sdd:review` | CI watched via `spec-ci.sh`, red builds triaged into `T###c*` tasks, reviewer feedback into `T###r*`, re-gate rule applied, merge in contract order, worktree torn down |
-| 6. Learn | `/sdd:retro` | `notes/retro.md` + generalizable lessons filed into `knowledge/` |
+| 6. Learn | `/sdd:retro` | `notes/retro.md` + generalizable lessons filed into `knowledge/` (including any unattended friction reports from `spec-report.sh`) |
+| Continuous | `/sdd:audit` | `sdd-audit.sh` + judgment pass to calibrate skills, agents, and prompts after model upgrades |
 
 **In a hurry? `/sdd:go` — autopilot ("yolo mode").** Once a spec exists, one
 command drives steps 2–4 end to end and opens the PR, without stopping for

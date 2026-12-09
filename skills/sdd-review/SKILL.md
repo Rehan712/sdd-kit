@@ -27,9 +27,9 @@ The deterministic half lives in `~/.sdd/scripts/spec-ci.sh` (it writes the
 ### exit 20 — checks red
 
 1. `bash ~/.sdd/scripts/spec-ci.sh logs <spec-dir>` → writes + prints `notes/ci.md`.
-   Several failing runs? Discard the print (`… logs <spec-dir> >/dev/null`) and
-   hand `notes/ci.md` to one `sdd-scout` per run (log-digest mode); diagnose
-   from the digests, re-reading only the lines they cite.
+   When `notes/ci.md` is long or spans several failing runs, discard the print
+   (`… logs <spec-dir> >/dev/null`) and hand it to `sdd-scout` (log-digest mode)
+   so raw logs stay out of your context; read short logs directly.
 2. Diagnose each failing check from the logs. For every distinct defect, append
    a follow-up task under the **Ship** stage: `T###c1, T###c2, …` (`###` = the
    Open-PR task's number). Follow-ups change behavior, so they are ordinary
@@ -128,10 +128,11 @@ Follow the protocol below, including exact-round authorization and refusal handl
   on tick.
 - **A post-PR fix is an implementation task like any other.** Route and
   dispatch it as `/sdd:implement` §3 does — the brief file from
-  `spec-brief.sh`, the routed expert edits — under §4's rules: ponytail
+  `spec-brief.sh`, delegate when it pays (parallel fixes, model-tier split,
+  project-local agents) or edit directly on small fixes — under §4's rules: ponytail
   (smallest *complete* change — a review comment is not a licence to refactor
-  around it) and the overlay's style guide for new files. Read-only recon —
-  the callers a reviewer says you broke, a long CI log — goes to `sdd-scout`.
+  around it) and the overlay's style guide for new files. Use `sdd-scout` when
+  read-only recon (broad caller sweeps, long CI logs) would bloat context.
 - **Never merge over a red gate, a stale gate, or with --admin.** The gates
   gate the merge, not just the PR-open.
 - **Keep STATUS current**: `spec-ci.sh` owns `ci:`; you own blockers ("waiting
