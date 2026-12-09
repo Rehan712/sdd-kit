@@ -136,9 +136,10 @@ done
 [[ -n "${dir:-}" ]] || { echo 'no three-digit spec numbers available' >&2; exit 1; }
 mkdir "$dir/notes"
 touch "$dir/notes/.gitkeep"   # gate reports/evidence land here; survive commits
-# Raw run records are thousands of files naming this machine's paths.
-printf '%s\n' '# Raw verification captures hold absolute local paths; they stay on disk, never in git.' \
-  /captures/ /verification/captures/ /verification/floors/ /verification/checkpoints/ /verification/fast-cache/ > "$dir/notes/.gitignore"
+# Raw run records, dispatch transcripts, and machine-local telemetry stay out of
+# git; secret-free harness-reports.jsonl stays tracked for /sdd:retro.
+printf '%s\n' '# Raw verification captures, dispatch transcripts, and local telemetry stay on disk, never in git.' \
+  /captures/ /verification/captures/ /verification/floors/ /verification/checkpoints/ /verification/fast-cache/ /verification/dispatch/ /verification/telemetry.jsonl > "$dir/notes/.gitignore"
 today=$(date +%Y-%m-%d)
 
 # Escape sed replacement metacharacters (\, &, /) so titles like

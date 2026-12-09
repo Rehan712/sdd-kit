@@ -46,6 +46,12 @@ From the spec dir (worktree copy if STATUS names one, else the main checkout):
   The *Evidence:* lines are the per-task acceptance record — a task whose evidence was
   weak or absent at gate time is itself a process finding.
 - `spec.md` — the Success metrics (MET-###): can any be measured yet?
+- **Harness friction reports & telemetry** — run
+  `bash ~/.sdd/scripts/spec-report.sh list <spec-dir>` to read
+  `notes/verification/harness-reports.jsonl`, and inspect
+  `notes/verification/telemetry.jsonl` when present. Recurring environment,
+  tool, or harness friction reports are direct inputs to kit fixes and
+  `/sdd:audit`.
 - The **shortcut ledger** — limits the implementers left on purpose. Over the
   spec's diff: `git diff <base>...<spec branch or merge commit> -U0 | rg '^\+.*shortcut:'`
   (`grep -E` when `rg` is not installed; the `ponytail:ponytail-debt` skill,
@@ -67,7 +73,7 @@ prevention live?** Sort into:
    that shipped as if integrated) go to `knowledge/cross-repo-contracts.md`.
 3. **Project-local** → a proposed addition to `<project>/.specify/constitution.md`.
 4. **Repo-specific facts** (umbrella specs) → the repo's `~/.sdd/briefs/<name>.md`:
-   refresh the brief of EVERY repo this spec touched — entry points that moved, a new
+   refresh the brief of every repo this spec touched — entry points that moved, a new
    contract, a gotcha the gates surfaced. Bump its `Updated:` line with this spec's slug
    AND its `**Source:** <branch> @ <full-sha>` line to the repo's current HEAD (that line
    is what `brief-status.sh` counts drift against — a refresh that skips it leaves the
@@ -145,7 +151,7 @@ Tell the user: the path to `notes/retro.md`, the lessons filed (and where), any
 proposed-but-not-applied constitution changes, and any MET-### that needs a
 check-back date.
 
-## Grounding rules — non-negotiable
+## Grounding
 
 1. Never cite a finding, gate round, or task id from memory — only from a file read this session.
 2. Lessons quote the gate report or follow-up task they came from.

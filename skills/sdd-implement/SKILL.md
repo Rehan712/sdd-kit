@@ -17,16 +17,16 @@ overrides this file. Everything below assumes single-repo.
 prints a CLI other than the one you are running on, offer the dispatch and
 run locally only if the user declines; prints nothing → run here as normal.
 Single-repo: `bash ~/.sdd/scripts/spec-dispatch.sh implement <spec-dir>
-[--task T### | --all]` (it pre-cuts the worktree, runs that CLI headlessly
+[--task T### | --stage <st> | --all] [--time-budget N]` (it pre-cuts the worktree, runs that CLI headlessly
 inside it, and verifies with `sdd-analyze.sh` + `spec-evidence.sh` on return).
 Umbrella: one repo slice at a time — add `--repo <name>` (the run executes
 only that repo's `[repo:]` tasks; gate and Ship tasks stay here). The
 orchestrated cross-repo `--all` never dispatches — it always runs here.
 Single-repo `--all` on another CLI: prefer the loop,
-`bash ~/.sdd/scripts/spec-loop.sh <spec-dir>` — one fresh headless session
-per task in graph order (gates included), so no session carries the tasks
-before it. It stops at the first Ship task, on two sessions without progress
-(exit 1), or at its iteration cap (exit 8); re-running it resumes.
+`bash ~/.sdd/scripts/spec-loop.sh <spec-dir> [--granularity task|stage] [--time-budget N]` —
+one headless session per task (`task`, default) or per pure-task stage (`stage`,
+keeping gates isolated). It stops at the first Ship task, on two sessions without
+progress (exit 1), at its iteration cap (exit 8), or on time budget (exit 9); re-running resumes.
 
 **Autopilot?** Running under `/sdd:go`: apply the auto-mode contract in
 `~/.sdd/skills/sdd-go/SKILL.md` — always orchestrated mode (`--all`) with the
@@ -43,20 +43,16 @@ authority.
    `WT="$(~/.sdd/scripts/spec-worktree.sh <spec-dir> | tail -1)"` — branch
    `spec/NNN-slug` from the base branch (`--base` > stack.yml `base_branch:` > `dev`, else the repo's default branch),
    worktree at `<repo>.worktrees/NNN-slug`.
-3. **Switch your working root to `$WT`.** All code edits, checkbox flips, and
-   STATUS updates happen under `$WT/…`; the live spec dir is
-   `$WT/.specify/specs/NNN-slug`. **Worktree guard, before the first edit of
-   every session:** `git -C "$WT" rev-parse --abbrev-ref HEAD` must print
-   `spec/NNN-slug` — anything else: stop, re-run spec-worktree.sh, don't edit.
-   An edit on the wrong checkout is this workflow's most expensive mistake.
-   Also check `git -C "$WT" status`: uncommitted changes mean an interrupted
-   run — reconcile them against tasks.md (a `[~]` task owns them; finish it
-   from what's there) before starting anything new.
+3. **Switch working root to `$WT`.** All code edits, checkbox flips, and
+   STATUS updates happen under `$WT/…` (live spec dir: `$WT/.specify/specs/NNN-slug`).
+   **Worktree guard before the first edit:** `git -C "$WT" rev-parse --abbrev-ref HEAD`
+   must print `spec/NNN-slug` — anything else: stop and re-run `spec-worktree.sh`.
+   Check `git -C "$WT" status`: uncommitted changes mean an interrupted run —
+   reconcile them against tasks.md (a `[~]` task owns them) before starting anything new.
 4. **Consistency check:** `bash ~/.sdd/scripts/sdd-analyze.sh $WT/.specify/specs/NNN-slug`.
-   Errors = broken artifacts; fix them first. Warnings are advisory.
-   *Legacy specs* missing the Reality Check stage: copy it from
-   `~/.sdd/templates/tasks-template.md`, resolve Gate 2's `Agent:` per the
-   `/sdd:tasks` rules, re-run the check.
+   Fix errors first; warnings are advisory. *Legacy specs* missing the Reality Check
+   stage: copy it from `~/.sdd/templates/tasks-template.md`, resolve Gate 2's `Agent:`
+   per `/sdd:tasks`, and re-run.
 5. **Update state** (`S=~/.sdd/scripts`): STATUS `phase: implement`,
    `active_tool: claude` (`$S/spec-status.sh set <dir> …`); first run only:
    `$S/spec-status.sh --file spec.md set <dir> status implementing`, same for
@@ -106,25 +102,28 @@ and report it. An `agent` line is the writer, in place of the kit expert.
 fits); the brief already lists them by path. Rules and models:
 `stack-routing.md` §Project routing.
 
-**Who edits — one answer per session:**
+**Who edits — delegate when it pays:**
 
-- **You have the Agent tool (Claude Code): the routed expert edits, you do
-  not.** Dispatch it (`subagent_type` = the expert's name) with `$WT` and the
-  worktree guard, the brief file's path to read first, the overlay path, and
-  the return contract of §5. Its persona already carries the rules of §4 —
-  don't repeat them, and don't read the constitutions or overlays yourself:
-  the expert reads what it needs. A project-local agent has no kit persona —
-  put §4's rules in its prompt.
-- **No Agent tool (a single-agent CLI, or the spawn depth is used up): you
-  are the implementer.** Read the brief file, the expert's persona file
-  (`~/.sdd/agents/<expert>.md`), the overlay and any constitution rule that
-  bites, then follow §4 yourself.
+- **Delegate to the routed specialist (Agent tool)** when it adds value:
+  parallel `[P]` batches, model-tier cost savings or `[hard]` escalation
+  (`models.yml` maps the writer to a different model/effort than this session),
+  project-local custom agents, or large multi-file tasks that benefit from
+  isolated context. Pass `$WT` + worktree guard, the brief file's path, the
+  overlay path, and the §5 return contract (kit personas already carry §4's
+  rules; include them for project-local agents).
+- **Edit directly** when you have no Agent tool, or on a small single-task edit
+  where no project-local agent owns the files and no model-tier split applies —
+  read the brief, overlay, and expert persona's refusals first, then follow §4.
+  Skipping a cold subagent spawn avoids duplicate reads on small changes.
+- **Gates and security stay isolated:** `opponent`, `reality-check`, and
+  `security-reviewer` always run as fresh-context read-only subagents.
 
-After steps 4–5 on a task matching a security trigger, run `security-reviewer`
-over the task's diff (`Scope: task` — its checklist; the built-in branch-wide
-review runs once, in §5a): CRITICAL/HIGH findings block — open `T###s<n>`
-follow-ups under the same stage and stop; MEDIUM/LOW get follow-ups or a
-note, no block.
+In single-task mode, after steps 4–5 on a task matching a security trigger in
+`agents/security-reviewer.md`, run `security-reviewer` over the task's diff
+(`Scope: task`): CRITICAL/HIGH findings block — open `T###s<n>` follow-ups
+under the same stage and stop; MEDIUM/LOW get follow-ups or a note, no block.
+(Orchestrated `--all` runs consolidate to the single branch-wide `Scope: branch`
+pass in §5a unless a task changes a foundational trust boundary.)
 
 **Model escalation.** When dispatching via the Agent tool and
 `~/.sdd/models.yml` exists: for a task marked `[hard]`, for any re-dispatch
@@ -176,24 +175,21 @@ names (`~/.sdd/templates/style-guides/` — the Google Rust and TypeScript
 guides, digested) is read for a new file, or when the project has no linter
 or formatter config for the language.
 
-**Recon goes to the scout.** What the brief does not already answer — every
-caller of a function about to change, the existing helper to reuse, a
-library's API, the exact test command — is one narrow question per
-`sdd-scout` (Agent tool; the kit's read-only scout on the `explore` role's
-tier; not registered → `subagent_type: Explore`), sent in parallel in one
-message. Scouts locate; the implementer verifies: re-read what a report cites
-before it shapes an edit. A lookup one command answers is not worth a spawn.
+**Use `sdd-scout` when recon pays.** For broad sweeps, long docs, or large
+failure logs that would bloat your context (or benefit from the cheaper
+`explore` tier), send narrow parallel `sdd-scout` questions (fallback:
+`Explore`) and re-read cited lines before editing. Do targeted reads directly.
 
 ### 5. Verify acceptance — run it, don't claim it
 
-Follow the deterministic protocol below: workers capture exact task Verify with
-`--from-task --no-tick --summary --return`, which prints the structured return;
-the invoker saves it as printed and accepts it.
-A failed acceptance gets one escalation retry, then stops dispatch.
-Before that retry, don't read the failing log yourself: send one `sdd-scout`
-(log-digest mode; not registered → `subagent_type: Explore`) the failed capture’s
-`diagnostics.txt` (or `output.log` when full retention is enabled), and put its digest —
-first failure, file:line, error signature — in the retry brief.
+In default `mode=fast` (or `mode=off`), single-task direct runs use
+`bash "$S/spec-run.sh" "$SPEC" T### --from-task --summary` (verifies and ticks
+under lock). Dispatched workers and `mode=strict` runs capture with
+`--from-task --no-tick --summary --return` and the invoker accepts via
+`spec-gate.sh accept`. A failed acceptance gets one escalation retry, then
+stops dispatch. Before retrying, pass compact `diagnostics.txt` (≤ 20 lines)
+directly; use `sdd-scout` (log-digest mode; fallback: `Explore`) when the
+failure log is long so raw output stays out of your context.
 
 ### 5a. Pre-ship gates (opponent, then reality-check)
 
@@ -260,13 +256,13 @@ the next spec starts smarter.
 
 ### 6. Mark done — tick and evidence are ONE edit
 
-Use spec-gate accept as described below for automated and declared manual
-proof; it is the only path that ticks an implementation task, and it writes the
-*Evidence:* line itself. Gate and Ship administration tasks — the ones with no
-*Verify kind:*/*Tests:* family, whose artifact is a gate report or a PR —
-retain the legacy bookkeeping path,
+For `mode=strict` and worker-dispatched tasks, `spec-gate accept` is
+the only path that ticks an implementation task (writing `*Evidence:*`
+atomically); in `mode=fast`/`off` single-task direct runs, `spec-run.sh --from-task --summary`
+verifies and ticks directly. Gate and Ship administration tasks — with no
+*Verify kind:*/*Tests:* family, whose artifact is a gate report or PR — use
 `bash ~/.sdd/scripts/spec-task.sh done <spec-dir> T### --evidence "<observed>"`.
-Refresh STATUS after acceptance. Mark tasks.md complete only when all tasks are [x].
+Refresh STATUS after acceptance; mark tasks.md complete when all tasks are `[x]`.
 
 ### 7. Propose a commit (don't run it)
 
@@ -291,120 +287,66 @@ summarize, offer the next. "Do all" → that's orchestrated mode, not a loop her
 A resume or handoff prompt you write names roles, never models — the next
 session may be on another CLI: "follow the model policy", not "opus/high".
 
-## Grounding rules — non-negotiable
+## Grounding
 
-1. Never write a path, ID, or verdict from memory — only from a file read or command run this session.
-2. Re-read the task's *Files:*/*Acceptance:*/*Refs:* and the AC text before implementing — satisfy exactly that.
-3. Unknown → ask or surface; a silent guess is the failure mode this workflow exists to prevent.
-4. Evidence is a captured run (`spec-run.sh`), never a typed "tests pass".
-5. Artifacts disagree → stop; spec wins; fix downstream, tell the user, then implement.
+1. Cite paths, IDs, and verdicts only from files read or commands run this session.
+2. Surface unknowns instead of guessing; evidence is a captured run (`spec-run.sh`), never a typed claim.
+3. If artifacts disagree, stop — spec wins; fix downstream, tell the user, then implement.
 
 ## Rules
 
-- One task per pass by default. Work only in `$WT` after pre-flight.
-- Only spec-gate accept ticks new-contract implementation tasks after validated proof.
-- Never run a gate yourself; never expand a task's scope.
+- One task per pass by default; work only in `$WT` after pre-flight; never run a gate yourself or expand scope.
 - Honor constitutions and overlays; keep STATUS current and short.
-- **Hotfix escape hatch:** a genuine production emergency may bypass SDD —
-  fix on a hotfix branch, then backfill: a one-page spec of what changed, a
-  retro entry, and follow-up tasks for anything dirty. The bypass is logged,
-  never silent.
-- **Requirements changed mid-implement?** That's a spec revision: stop,
-  update spec.md via `/sdd:specify` against the existing dir (new REQ/AC ids
-  APPEND — never renumber shipped ones), let `/sdd:tasks` extend tasks.md,
-  and note in STATUS Decisions whether passed gate verdicts are stale.
+- **Hotfix escape hatch:** a genuine production emergency may bypass SDD — fix on a hotfix branch, then backfill a one-page spec, retro entry, and follow-ups so the bypass is logged.
+- **Mid-implement requirement change:** stop, update spec.md via `/sdd:specify` (append new REQ/AC ids, never renumber), let `/sdd:tasks` extend tasks.md, and note stale gate verdicts in STATUS Decisions.
 
 ## Done when
 
-- The task's box is `[x]` with its *Evidence:* line (written by the accepting
-  script, not by hand), code matches its *Files:*, acceptance verified through
-  deterministic acceptance (or the impossibility reported), a commit message proposed, and the user has the
-  next action.
+- Task is `[x]` with captured `*Evidence:*`, code matches `*Files:*`, commit message proposed, and next action stated.
 
 ## Deterministic implementation and gate protocol
 
-Use the worktree-local scripts when changing the kit itself; otherwise use the
-installed scripts. Let S be that scripts directory, SPEC the live spec path.
-Check the spec's resolved policy once at start with
+Use worktree-local scripts when changing the kit itself; otherwise installed
+scripts (`S` = scripts dir, `SPEC` = live spec path). Check policy once at start:
 `bash "$S/spec-gate.sh" mode "$SPEC"` (`mode=fast | off | strict`):
 
 - **`mode=fast` (default for new specs):** Single-task direct runs use
   `bash "$S/spec-run.sh" "$SPEC" T### --from-task --summary` (zero snapshots,
-  bounded summary, mutex-locked tick). Dispatched workers use
-  `--from-task --no-tick --summary --return` (emits a lightweight
-  `Verification-Return: fast` receipt) + `spec-gate.sh accept` (~20ms, verifies
-  the real run and ticks under lock with zero parallel `[P]` races). Skip
-  `spec-gate.sh checkpoint` when `checkpoints=off`; when `checkpoints=configured`,
-  it runs only the stage's configured commands. Before each gate, run
-  `bash "$S/spec-gate.sh" round "$SPEC" "$GATE" --ensure-floor` (single call:
-  Git-fingerprinted, cached on unchanged trees, skips re-running historical
-  tasks, defers full `gate_checks` on Opponent Round 2+ under `first-and-rc`,
-  emits compact `FLOOR-*/summary.txt`, and reserves the round); pass
-  `summary.txt` to the gate, then persist the report with `round --complete`.
-- **`mode=off`:** Run `bash "$S/spec-run.sh" "$SPEC" T### --from-task --summary`
-  (or worker `--return` + `accept`). Skip `checkpoint` and `floor`; still run
-  `spec-gate.sh round` / `round --complete` when `round_cap` is non-zero.
-- **`mode=strict` (`verification_contract: 1`):** Follow steps 1–7 below in full.
+  bounded summary, locked tick). Dispatched workers use
+  `--from-task --no-tick --summary --return` (`Verification-Return: fast`) +
+  `spec-gate.sh accept`. Skip `checkpoint` when `checkpoints=off`. Before each
+  gate, run `bash "$S/spec-gate.sh" round "$SPEC" "$GATE" --ensure-floor`
+  (Git-fingerprinted, cached on unchanged trees, defers full `gate_checks` on
+  Opponent R2+ under `first-and-rc`, writes compact `FLOOR-*/summary.txt`,
+  reserves round); pass `summary.txt` to the gate and persist via `round --complete`.
+- **`mode=off`:** Run `spec-run.sh "$SPEC" T### --from-task --summary` (or
+  worker `--return` + `accept`), skip `checkpoint`/`floor`, still track rounds
+  when `round_cap` is non-zero.
+- **`mode=strict` (`verification_contract: 1`):** Follow steps 1–7 below:
 
-Read the task verbatim and provide an authoritative brief: exact source revision,
-decided anchors/seams, REQ/AC text, required FM/INV tests, Verify and acceptance —
-`bash "$S/spec-brief.sh" "$SPEC" T###` copies exactly that from the artifacts
-into a file; hand over its path instead of retyping it.
-Planning consultation may propose decisions; implementation requests only a
-missing slice unless a new decision is required.
+Generate the brief via `bash "$S/spec-brief.sh" "$SPEC" T###` and pass its path.
 
-1. Finish all source edits in a batch before any acceptance capture. Workers
-   never tick tasks. Wait for every editing worker at this batch barrier; no
-   new editing batch, commit or source mutation until captures and acceptance
-   finish. Refresh historical [x] proof when stale; never reopen implementation
-   solely because proof aged.
-2. Run `bash "$S/spec-run.sh" "$SPEC" T### --from-task --no-tick --summary --return`.
-   A passing capture prints the complete Verification-Return block — authentic
-   capture ID, canonical summary and every required FM/INV-to-test mapping:
-   the worker returns it exactly as printed, never typed. Manual tasks use the
-   declared artifact observation grammar of the shared
-   [verification contract](../../templates/verification-contract.md), never a fabricated
-   command exit or bare evidence text.
-3. The invoker runs `bash "$S/spec-gate.sh" accept "$SPEC" T### "$R"`, with
-   `R="$SPEC/notes/verification/returns/T###.txt"`: a return is spec
-   bookkeeping, and a stray return.txt in the worktree changes the input
-   manifest, so acceptance rejects the fresh capture as stale.
-   Only its exit 0 accepts the task. Missing, forged, failed or stale returns
-   leave tasks unchanged. On failure allow one escalation retry with the gap
-   named and the existing implement-hard policy; a second failure stops
-   dispatch. Intentional negative controls are recorded separately from retries.
-   Pass the bounded receipt summary and failure diagnostics. Full logs are available when capture retention is enabled.
-4. After acceptance/commits at each exact authored stage boundary run
-   `bash "$S/spec-gate.sh" checkpoint "$SPEC" "$STAGE"`. Nonzero stops
-   next-stage dispatch, including when no stage commands exist but retained
-   completed-task coverage fails.
-5. Before EACH independent gate invocation run
-   `bash "$S/spec-gate.sh" floor "$SPEC"`, then
-   `bash "$S/spec-gate.sh" round "$SPEC" "$GATE"`.
-   Nonzero from either stops gate dispatch; exit 4 is the round-cap refusal,
-   never a report to reinterpret. Pass the granted round, source and floor,
-   full spec/task paths, source manifests, prior reports, and staged/dirty/
-   untracked diff to the gate. Valid execution can be shared; semantic verdicts
-   remain independent. Opponent precedes reality-check; both keep their defaults.
-6. Persist the returned report only through
-   `bash "$S/spec-gate.sh" round "$SPEC" "$GATE" --complete "$P"`, with
-   `P="$SPEC/notes/verification/reports/$GATE.md"` — a report left beside the
-   code changes the manifest that the next capture and floor verify. Save
-   exactly the report: `## Round` through its `gate-round-end` marker. Text
-   the reviewer put before or after it is not the report, and anything after
-   the marker fails completion.
-   Reconcile interrupted reservations explicitly with --reconcile; never reset
-   history or infer a review completed. Rounds 1–3 are permitted for EACH gate.
-   Round 4+ needs exact-gate/exact-next-round user waiver or accepted spec
-   revision, UTC ordered after the prior report, in STATUS Decisions. Autopilot
-   cannot authorize itself. A waiver authorizes one invocation, never clearance.
-   Validate the entry when it is written with
-   `bash "$S/spec-gate.sh" waiver "$SPEC" "$GATE" <round>`: same grammar and
-   the same diagnostics as the reservation, reserving nothing and changing no
-   state. A waiver that has never been parsed is not an authorization.
-7. For CHALLENGED/NEEDS WORK, create follow-ups by stable defect Class with all
-   known sites and a sibling sweep/test in the same fix; retain every established
-   blocker. Re-review changed, affected and previously unexamined surfaces,
-   including unchanged code with a concretely triggered defect. Never narrow
-   severity or scope to hit a round/cost target. Keep security-reviewer authority,
-   configured models and separate gate roles unchanged.
+1. Finish all source edits in a batch before capture/acceptance (batch barrier;
+   workers never tick tasks). Refresh stale historical `[x]` proof without
+   reopening implementation.
+2. Run `bash "$S/spec-run.sh" "$SPEC" T### --from-task --no-tick --summary --return`
+   and return the printed Verification-Return block verbatim. Manual tasks use
+   the [verification contract](../../templates/verification-contract.md) observation grammar.
+3. Invoker runs `bash "$S/spec-gate.sh" accept "$SPEC" T### "$R"` with
+   `R="$SPEC/notes/verification/returns/T###.txt"` (keeping returns out of the
+   worktree manifest). Only its exit 0 accepts the task. Allow one escalation
+   retry on failure (`implement-hard`); a second failure stops dispatch.
+4. At exact authored stage boundaries run `bash "$S/spec-gate.sh" checkpoint "$SPEC" "$STAGE"`.
+5. Before each independent gate run `bash "$S/spec-gate.sh" floor "$SPEC"`, then
+   `bash "$S/spec-gate.sh" round "$SPEC" "$GATE"` (exit 4 = round-cap refusal;
+   stop). Opponent precedes reality-check; both keep their defaults.
+6. Persist reports only via `bash "$S/spec-gate.sh" round "$SPEC" "$GATE" --complete "$P"`
+   with `P="$SPEC/notes/verification/reports/$GATE.md"` (`## Round`
+   through its `gate-round-end` marker; nothing after). Reconcile interrupted reservations
+   with `--reconcile`. Rounds 1–3 are allowed per gate; round 4+ requires an
+   exact-gate/next-round UTC-ordered user waiver in STATUS Decisions (validate
+   with `bash "$S/spec-gate.sh" waiver "$SPEC" "$GATE" <round>`).
+7. On CHALLENGED/NEEDS WORK, open class-wide follow-ups with sibling sweeps/tests;
+   re-review changed, affected, and unexamined surfaces, including unchanged code
+   with a triggered defect. Keep security-reviewer authority, models, and separate
+   gate roles unchanged.

@@ -41,10 +41,12 @@
 # Usage:
 #   spec-dispatch.sh <role> <spec-dir>            # role: plan|tasks|implement|retro
 #   spec-dispatch.sh implement <dir> --task T###  # exactly that task, then stop
+#   spec-dispatch.sh implement <dir> --stage <st> # all remaining tasks in stage <st>, then stop
 #   spec-dispatch.sh implement <dir> --all        # all remaining tasks
-#   spec-dispatch.sh implement <dir> --repo <name> [--task T### | --all]
+#   spec-dispatch.sh implement <dir> --repo <name> [--task T### | --stage <st> | --all]
 #                                                 # umbrella: one repo's slice
 #   spec-dispatch.sh <role> <dir> --to <cli>      # override the dispatch: map
+#   spec-dispatch.sh <role> <dir> --time-budget N # wall-clock budget in seconds shown to the agent
 #   spec-dispatch.sh <role> <dir> --note "<text>" # extra context for the run
 #   spec-dispatch.sh <role> <dir> --dry-run       # print the command, run nothing
 #   spec-dispatch.sh --help
@@ -56,6 +58,7 @@
 #       (captured output kept either way); 7 = provider usage limit classified.
 
 set -uo pipefail
+export LC_ALL=C
 
 HUB_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$HUB_DIR/scripts/lib.sh"
@@ -71,9 +74,11 @@ usage() { usage_from_header "$0"; exit 0; }
 ROLE=""
 SPEC_ARG=""
 TASK=""
+STAGE=""
 ALL=0
 TO=""
 NOTE=""
+TIME_BUDGET="${SDD_TIME_BUDGET:-}"
 DRY=0
 REPO_NAME=""
 
@@ -85,11 +90,13 @@ ORIGINAL_ARGV=("$0" "$@")
 while (( $# )); do
   case "$1" in
     --help|-h) usage ;;
-    --task) shift; TASK="${1:?--task needs T###}" ;;
+    --task) shift; (( $# )) && [[ -n "$1" ]] || { echo "--task needs T###" >&2; exit 2; }; TASK="$1" ;;
+    --stage) shift; (( $# )) && [[ -n "$1" ]] || { echo "--stage needs a stage name" >&2; exit 2; }; STAGE="$1" ;;
     --all) ALL=1 ;;
-    --repo) shift; REPO_NAME="${1:?--repo needs a repo name}" ;;
-    --to) shift; TO="${1:?--to needs claude|codex|copilot|antigravity}" ;;
-    --note) shift; NOTE="${1:?--note needs text}" ;;
+    --repo) shift; (( $# )) && [[ -n "$1" ]] || { echo "--repo needs a repo name" >&2; exit 2; }; REPO_NAME="$1" ;;
+    --to) shift; (( $# )) && [[ -n "$1" ]] || { echo "--to needs claude|codex|copilot|antigravity" >&2; exit 2; }; TO="$1" ;;
+    --time-budget) shift; (( $# )) && [[ -n "$1" ]] || { echo "--time-budget needs a positive integer (seconds)" >&2; exit 2; }; TIME_BUDGET="$1" ;;
+    --note) shift; (( $# )) && [[ -n "$1" ]] || { echo "--note needs text" >&2; exit 2; }; NOTE="$1" ;;
     --dry-run) DRY=1 ;;
     -*) echo "unknown flag: $1" >&2; exit 2 ;;
     *) if [[ -z "$ROLE" ]]; then ROLE="$1"; elif [[ -z "$SPEC_ARG" ]]; then SPEC_ARG="$1"; else echo "unexpected arg: $1" >&2; exit 2; fi ;;
@@ -98,6 +105,9 @@ while (( $# )); do
 done
 
 [[ -n "$ROLE" && -n "$SPEC_ARG" ]] || { usage_from_header "$0" >&2; exit 2; }
+if [[ -n "$TIME_BUDGET" ]]; then
+  [[ "$TIME_BUDGET" =~ ^[1-9][0-9]*$ ]] || { echo "--time-budget needs a positive integer (seconds), got: $TIME_BUDGET" >&2; exit 2; }
+fi
 
 case "$ROLE" in
   plan|tasks|implement|retro) ;;
@@ -106,8 +116,13 @@ case "$ROLE" in
   *) echo "unknown role '$ROLE' (dispatchable: plan, tasks, implement, retro)" >&2; exit 2 ;;
 esac
 [[ -n "$TASK" && "$ROLE" != "implement" ]] && { echo "--task only applies to implement" >&2; exit 2; }
+[[ -n "$STAGE" && "$ROLE" != "implement" ]] && { echo "--stage only applies to implement" >&2; exit 2; }
 (( ALL )) && [[ "$ROLE" != "implement" ]] && { echo "--all only applies to implement" >&2; exit 2; }
-[[ -n "$TASK" ]] && (( ALL )) && { echo "--task and --all are mutually exclusive" >&2; exit 2; }
+scope_flags=0
+[[ -n "$TASK" ]] && scope_flags=$((scope_flags + 1))
+[[ -n "$STAGE" ]] && scope_flags=$((scope_flags + 1))
+(( ALL )) && scope_flags=$((scope_flags + 1))
+(( scope_flags <= 1 )) || { echo "--task, --stage, and --all are mutually exclusive" >&2; exit 2; }
 [[ -n "$REPO_NAME" && "$ROLE" != "implement" ]] && { echo "--repo only applies to implement (umbrella hub phases run spec-wide at the hub)" >&2; exit 2; }
 
 SPEC_DIR="$(cd -- "$SPEC_ARG" 2>/dev/null && pwd)" || { echo "spec dir not found: $SPEC_ARG" >&2; exit 2; }
@@ -273,11 +288,13 @@ task_line=""
 if [[ "$ROLE" == "implement" ]]; then
   if (( UMBRELLA )); then
     if [[ -n "$TASK" ]]; then task_line="Execute exactly task $TASK (it must be tagged [repo:$REPO_NAME] — if it isn't, stop and report), then stop."
+    elif [[ -n "$STAGE" ]]; then task_line="Execute ALL remaining tasks in stage '$STAGE' tagged [repo:$REPO_NAME] in dependency order (then stop before the next stage)."
     elif (( ALL )); then task_line="Execute ALL remaining tasks tagged [repo:$REPO_NAME] in dependency order, then stop."
     else task_line="Execute the next pending task tagged [repo:$REPO_NAME], then stop."
     fi
   else
     if [[ -n "$TASK" ]]; then task_line="Execute exactly task $TASK, then stop."
+    elif [[ -n "$STAGE" ]]; then task_line="Execute ALL remaining tasks in stage '$STAGE' in dependency order (then stop before the next stage)."
     elif (( ALL )); then task_line="Execute ALL remaining tasks in dependency order (orchestrated mode), then stop."
     else task_line="Execute the next pending task, then stop."
     fi
@@ -311,11 +328,20 @@ if (( UMBRELLA )); then
   fi
 fi
 
+RUN_DATE="$(date +%Y-%m-%d)"
+RUN_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+VPOLICY=""
+vspec="$LIVE_SPEC"
+[[ -d "$vspec" ]] || vspec="$SPEC_DIR"
+if [[ -d "$vspec" && -x "$HUB_DIR/scripts/spec-gate.sh" ]]; then
+  VPOLICY="$("$HUB_DIR/scripts/spec-gate.sh" mode "$vspec" 2>/dev/null || true)"
+fi
+
 # make_prompt <cli> — the run's prompt for the CLI an attempt runs on. Built
 # per attempt: a usage-limit fallback was handed the first CLI's skill pointer
 # and told to record that CLI as active_tool.
 make_prompt() {
-  local pointer
+  local pointer signals rem_budget="" spent=0
   case "$1" in
     codex)   pointer="Your instructions are your installed skill: read $CODEX_DIR/skills/sdd-$ROLE/SKILL.md and execute it for that spec directory." ;;
     copilot) pointer="You are the sdd-$ROLE agent — your agent instructions ARE the phase skill; execute them for that spec directory." ;;
@@ -324,14 +350,35 @@ make_prompt() {
       case "$ROLE" in plan|tasks) pointer="$pointer You are the $ROLE phase agent: the dispatcher started this session on the phase's model policy." ;; esac ;;
     antigravity) pointer="Your instructions are your installed skill: read $HOME/.gemini/config/skills/sdd-$ROLE/SKILL.md (and the canonical hub skill it points to, ~/.sdd/skills/sdd-$ROLE/SKILL.md, in full) and execute it for that spec directory." ;;
   esac
+  if [[ -n "$TIME_BUDGET" ]]; then
+    if [[ -n "${started:-}" ]]; then
+      spent=$(( $(date +%s) - started ))
+      (( spent < 0 )) && spent=0
+      rem_budget=$(( TIME_BUDGET - spent ))
+      (( rem_budget < 0 )) && rem_budget=0
+    else
+      rem_budget="$TIME_BUDGET"
+    fi
+  fi
+  signals="Resource signals:
+- Date: $RUN_DATE (started $RUN_UTC)"
+  [[ -n "$VPOLICY" ]] && signals="$signals
+- Verification policy: $VPOLICY"
+  [[ -n "$rem_budget" ]] && signals="$signals
+- Time budget: ${rem_budget}s remaining — pace work, parallelize independent steps, and stop cleanly before running out of time."
+  signals="$signals
+- Environment/harness friction: if you hit a broken tool, missing file, bad credential, or silent tool failure, record it (never paste secrets or file contents) with: bash ~/.sdd/scripts/spec-report.sh add \"$LIVE_SPEC\" --kind <env|tool|task|harness|credential|flaky> --summary \"<what broke>\""
+
   PROMPT="NON-INTERACTIVE DISPATCHED RUN — sent from another CLI via ~/.sdd/scripts/spec-dispatch.sh.
 Execute the SDD $ROLE phase for the spec directory: $LIVE_SPEC
 $pointer
 $umb_line$wt_line$task_line
 
+$signals
+
 Rules for this run (they override any instruction to ask the user):
 - Never ask the user anything. An unknown you cannot resolve from the artifacts or code -> write [NEEDS CLARIFICATION: <question>] in the artifact where the answer belongs, mirror it in STATUS.md Open questions, and stop cleanly.
-- Follow the skill's grounding rules exactly: evidence only from commands you actually ran; never fabricate.
+- Follow the skill's grounding rules: evidence only from commands you actually ran; never fabricate.
 - Update STATUS.md as the skill instructs, and set active_tool: $1.
 - End with a short summary: what you produced, what remains, any [NEEDS CLARIFICATION] markers you left.${NOTE:+
 - Extra context from the dispatcher: $NOTE}"
@@ -405,6 +452,8 @@ build_command "$CLI" "$CAP.last-message"
 if (( DRY )); then
   echo "dispatch:  $ROLE -> $CLI"
   (( UMBRELLA )) && echo "umbrella:  repos: $DECLARED_REPOS${REPO_NAME:+ — this run: [repo:$REPO_NAME] slice}"
+  [[ -n "$STAGE" ]] && echo "stage:     $STAGE"
+  [[ -n "$TIME_BUDGET" ]] && echo "budget:    ${TIME_BUDGET}s"
   echo "root:      $ROOT"
   echo "home:      $TARGET_HOME"
   echo "spec:      $LIVE_SPEC"
@@ -425,6 +474,7 @@ bash "$STATUS_SH" set "$LIVE_SPEC" active_tool "$CLI" >/dev/null 2>&1 \
 
 echo "dispatching $ROLE -> $CLI (root: $ROOT, home: $TARGET_HOME)" >&2
 started=$(date +%s)
+attempt_started="$started"
 START_DAY="$(date +%Y-%m-%d)"
 
 # run_attempt <cli> <attempt-number>
@@ -432,6 +482,7 @@ START_DAY="$(date +%Y-%m-%d)"
 # status when tee succeeds. The offset isolates this attempt for classification.
 run_attempt() {
   local attempt_cli="$1" attempt_number="$2" last_message attempt_rc=0
+  attempt_started=$(date +%s)
   attempt_start=$(( $(wc -c < "$CAP") + 1 ))
   last_message="$CAP.last-message"
   build_command "$attempt_cli" "$last_message"
@@ -501,6 +552,53 @@ park_classified() { # <kind> <reset>
   fi
 }
 
+# record_telemetry <cli> <exit_code> <verified:true|false> <attempts>
+# Appends one secret-free JSONL record under notes/verification/telemetry.jsonl
+# (excluded from verification fingerprints). Never fabricates token/cost counts.
+record_telemetry() {
+  local t_cli="$1" t_exit="$2" t_verified="$3" t_attempts="$4"
+  local t_model t_effort t_scope t_elapsed t_bytes t_ts t_file
+  t_model="$(policy get "$ROLE" "$t_cli" model 2>/dev/null || true)"
+  t_effort="$(policy get "$ROLE" "$t_cli" effort 2>/dev/null || true)"
+  if [[ -n "$TASK" ]]; then t_scope="task:$TASK"
+  elif [[ -n "$STAGE" ]]; then t_scope="stage:$STAGE"
+  elif (( ALL )); then t_scope="all"
+  else t_scope="phase"
+  fi
+  t_elapsed=$(( $(date +%s) - ${attempt_started:-$started} ))
+  (( t_elapsed < 0 )) && t_elapsed=0
+  t_bytes=0
+  [[ -f "$CAP" ]] && t_bytes="$(wc -c < "$CAP" | tr -d ' ')"
+  t_ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  t_file="$LIVE_SPEC/notes/verification/telemetry.jsonl"
+  mkdir -p "$LIVE_SPEC/notes/verification" 2>/dev/null || return 0
+  T_TS="$t_ts" T_ROLE="$ROLE" T_CLI="$t_cli" T_MODEL="$t_model" T_EFFORT="$t_effort" \
+  T_SCOPE="$t_scope" T_ATTEMPTS="$t_attempts" T_EXIT="$t_exit" T_VERIFIED="$t_verified" \
+  T_ELAPSED="$t_elapsed" T_BYTES="$t_bytes" \
+  awk '
+    function jesc(s,   out, i, c, n) {
+      out = ""; n = length(s)
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (c == "\\") out = out "\\\\"
+        else if (c == "\"") out = out "\\\""
+        else if (c in ctrl) out = out ctrl[c]
+        else out = out c
+      }
+      return out
+    }
+    BEGIN {
+      for (i = 1; i < 32; i++) ctrl[sprintf("%c", i)] = sprintf("\\u%04x", i)
+      ctrl["\b"] = "\\b"; ctrl["\f"] = "\\f"; ctrl["\n"] = "\\n"; ctrl["\r"] = "\\r"; ctrl["\t"] = "\\t"
+      printf "{\"ts\":\"%s\",\"role\":\"%s\",\"cli\":\"%s\",\"model\":\"%s\",\"effort\":\"%s\",\"scope\":\"%s\",\"attempts\":%d,\"exit\":%d,\"verified\":%s,\"elapsed_s\":%d,\"output_bytes\":%d,\"input_tokens\":null,\"output_tokens\":null,\"cache_read_tokens\":null,\"cache_write_tokens\":null,\"cost_usd\":null}\n", \
+        jesc(ENVIRON["T_TS"]), jesc(ENVIRON["T_ROLE"]), jesc(ENVIRON["T_CLI"]), \
+        jesc(ENVIRON["T_MODEL"]), jesc(ENVIRON["T_EFFORT"]), jesc(ENVIRON["T_SCOPE"]), \
+        ENVIRON["T_ATTEMPTS"] + 0, ENVIRON["T_EXIT"] + 0, ENVIRON["T_VERIFIED"], \
+        ENVIRON["T_ELAPSED"] + 0, ENVIRON["T_BYTES"] + 0
+    }
+  ' >> "$t_file" 2>/dev/null || true
+}
+
 : > "$CAP"
 rc=0
 attempt_number=1
@@ -521,6 +619,7 @@ while :; do
     echo >&2
     echo "elapsed: $(( $(date +%s) - started ))s — captured: $CAP" >&2
     echo "  ${RED}✗${RESET} $current_cli exited $rc — inspect $CAP; artifacts NOT verified" >&2
+    record_telemetry "$current_cli" 6 false "$attempt_number"
     exit 6
   fi
 
@@ -548,6 +647,7 @@ while :; do
       printf '%q ' "${ORIGINAL_ARGV[@]}" --to "$manual_cli"
       printf '\n'
     done
+    record_telemetry "$current_cli" 7 false "$attempt_number"
     exit 7
   fi
 
@@ -555,6 +655,7 @@ while :; do
     echo >&2
     echo "elapsed: $(( $(date +%s) - started ))s — captured: $CAP" >&2
     park_classified "$kind" "$reset"
+    record_telemetry "$current_cli" 7 false "$attempt_number"
     exit 7
   fi
 
@@ -564,6 +665,7 @@ while :; do
       "$STATUS_SH" append-decision "$LIVE_SPEC" \
         "delegated role=$ROLE kind=$kind from=$current_cli to=$next_cli reset=${reset:-unknown}" >/dev/null \
         || echo "  ${YELLOW}!${RESET} could not record provider failover in STATUS.md" >&2
+      record_telemetry "$current_cli" 7 false "$attempt_number"
       current_cli="$next_cli"
       attempt_number=$((attempt_number + 1))
       continue
@@ -575,6 +677,7 @@ while :; do
   echo >&2
   echo "elapsed: $(( $(date +%s) - started ))s — captured: $CAP" >&2
   park_classified "$kind" "$reset"
+  record_telemetry "$current_cli" 7 false "$attempt_number"
   exit 7
 done
 
@@ -622,8 +725,10 @@ case "$ROLE" in
 esac
 
 if (( verify_rc == 0 )); then
+  record_telemetry "$current_cli" 0 true "$attempt_number"
   echo "  ${GREEN}✓${RESET} dispatch complete — read $CAP, then continue in your CLI (STATUS.md is current)"
   exit 0
 fi
+record_telemetry "$current_cli" 1 false "$attempt_number"
 echo "  ${RED}✗${RESET} dispatched run finished but artifacts failed verification — read $CAP and the checker output above" >&2
 exit 1

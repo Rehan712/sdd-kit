@@ -13,7 +13,7 @@ sdd-kit/
 ├── briefs/                   # Standing per-repo context — seeded by /sdd:onboard,
 │                             # written by plan, refreshed by retro (Source: sha tracked)
 ├── skills/                   # CANONICAL skills: sdd-specify/plan/tasks/implement/
-│                             # review/retro/onboard/go (autopilot)
+│                             # review/retro/onboard/go/audit (harness audit)
 ├── agents/                   # Gates (opponent, reality-check), security-reviewer,
 │                             # test-engineer, sdd-orchestrator, sdd-scout (read-only
 │                             # recon), and 12 stack experts

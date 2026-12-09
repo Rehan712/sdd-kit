@@ -29,7 +29,7 @@ and **refreshes** them when they drift, so every spec starts warm.
 ~/.sdd/scripts/brief-status.sh list --fetch  # repo  brief  sha  behind  verdict
 ```
 
-Triage with `--fetch`: onboard/refresh is the kit's ONLY network path — without
+Triage with `--fetch`: onboard/refresh is the kit's only network path — without
 the fetch, a remote-only repo whose cache clone has drifted reads `fresh`
 forever and never enters the refresh work list. Offline/auth failures degrade
 to local-only counting; doctor, status, and `/sdd:plan` stay no-network.
@@ -55,14 +55,13 @@ but the brief must open with a "role: external — read-only for us" note.
    lands in the summary table. Never fabricate a brief for a repo you could
    not check out.
 
-### 3. Research — narrow scouts per repo, in parallel
+### 3. Research — scale scouting to repo size
 
-A scout answers ONE narrow question in at most 40 lines, so a repo is three
-questions, not one "write the brief". Per work-list repo, send three
-`sdd-scout` agents — every repo's calls in one message (the kit's read-only
-scout, pinned to the `explore` role's tier by the model policy; no `model`
-param; not registered in this session → `subagent_type: Explore`). On a
-single-agent CLI, research the repos yourself, sequentially, same rules.
+Divide research by the context each repo needs. For large or multi-package
+repos, send up to three narrow parallel `sdd-scout` questions per repo (Agent
+tool, pinned to `explore`; fallback: `Explore`) so raw search output stays out
+of your context. For small repos, inspect directly or use one scout to avoid
+redundant cold starts (single-agent CLIs research directly, same rules):
 
 1. **Entry points** — what the repo owns, its main source roots, and the
    actual build / test / lint / deploy commands.
@@ -71,14 +70,11 @@ single-agent CLI, research the repos yourself, sequentially, same rules.
 3. **Conventions and gotchas** — conventions that bite (lint rules, codegen,
    required env) and what a first change would trip on.
 
-Each scout gets the repo's resolved checkout path and returns its normal
-reply — **a file path or command output behind every claim**; what it could
-not verify comes back under `UNKNOWN` and stays out of the brief.
+Every claim needs a file path or command output behind it; what could not be
+verified stays under `UNKNOWN` and out of the brief.
 
-**You write the brief, on this skill's tier.** A brief is a durable planning
-input: before a command or a contract goes in, re-read the path the scout
-cites for it. Three short reports are leads for the brief's sections, not
-the brief.
+**You write the brief, on this skill's tier.** Before a scout-reported command
+or contract goes into the brief, re-read the cited path first-hand.
 
 ### 4. Write the briefs
 
@@ -114,7 +110,7 @@ tracks them (`git -C ~/.sdd check-ignore -q briefs/<repo>.md` exits 1),
 that gitignores `briefs/*.md` (the public template does) keeps them
 machine-local.
 
-## Grounding rules — non-negotiable
+## Grounding
 
 1. Every path, command, and contract in a brief comes from the checkout read this session — can't point at the source, leave it out.
 2. Re-read the brief template's section instructions before writing each section.

@@ -50,10 +50,13 @@ check_hub() {
   [[ -f "$HUB_DIR/agents/opponent.agent.md"      ]] && pass "agents/opponent.agent.md"      || fail "opponent agent missing"
   [[ -f "$HUB_DIR/agents/reality-check.agent.md" ]] && pass "agents/reality-check.agent.md" || fail "reality-check agent missing"
   [[ -f "$HUB_DIR/skills/sdd-retro/SKILL.md"  ]] && pass "skills/sdd-retro (phase 5)"  || fail "sdd-retro skill missing"
+  [[ -f "$HUB_DIR/skills/sdd-audit/SKILL.md"  ]] && pass "skills/sdd-audit (harness audit)" || fail "sdd-audit skill missing"
   [[ -x "$HUB_DIR/scripts/spec-worktree.sh"   ]] && pass "scripts/spec-worktree.sh"   || fail "spec-worktree.sh missing or not executable"
   [[ -x "$HUB_DIR/scripts/spec-pr.sh"         ]] && pass "scripts/spec-pr.sh"         || fail "spec-pr.sh missing or not executable"
   [[ -x "$HUB_DIR/scripts/sdd-analyze.sh"     ]] && pass "scripts/sdd-analyze.sh"     || fail "sdd-analyze.sh missing or not executable"
   [[ -x "$HUB_DIR/scripts/sdd-status.sh"      ]] && pass "scripts/sdd-status.sh"      || fail "sdd-status.sh missing or not executable"
+  [[ -x "$HUB_DIR/scripts/spec-report.sh"     ]] && pass "scripts/spec-report.sh"     || fail "spec-report.sh missing or not executable"
+  [[ -x "$HUB_DIR/scripts/sdd-audit.sh"       ]] && pass "scripts/sdd-audit.sh"       || fail "sdd-audit.sh missing or not executable"
   [[ -x "$HUB_DIR/scripts/sync.sh"            ]] && pass "scripts/sync.sh"            || fail "sync.sh missing or not executable"
   [[ -x "$HUB_DIR/scripts/system-map.sh"      ]] && pass "scripts/system-map.sh"      || fail "system-map.sh missing or not executable"
   [[ -x "$HUB_DIR/scripts/brief-status.sh"    ]] && pass "scripts/brief-status.sh"    || fail "brief-status.sh missing or not executable"
@@ -339,8 +342,8 @@ check_claude_homes() {
       pass "official skills installed in every CLI home (aws-core, stripe, nextjs, ui-ux-pro-max)"
     fi
   fi
-  # ponytail injects into every subagent; the scout, gates and orchestrator
-  # never write code, so scoping it to the implementers saves their tokens.
+  # ponytail injects into every subagent; the scout and gates never write code,
+  # so scoping it to the implementers saves their tokens.
   local ph unscoped=""
   for ph in "$HOME/.claude" "$HOME"/.claude_*; do
     [[ -d "$ph/plugins/cache/ponytail" ]] || continue
@@ -450,10 +453,12 @@ check_tool_adapters() {
   if (( have_codex )); then
     [[ -f "$codex/sdd-retro/SKILL.md" ]] && pass "codex sdd-retro present" || warn "codex sdd-retro missing"
     [[ -f "$codex/sdd-review/SKILL.md" ]] && pass "codex sdd-review present" || warn "codex sdd-review missing (re-run build-adapters.sh)"
+    [[ -f "$codex/sdd-audit/SKILL.md" ]] && pass "codex sdd-audit present" || warn "codex sdd-audit missing (re-run build-adapters.sh)"
   fi
   if (( have_copilot )); then
     [[ -f "$copilot/sdd-retro.agent.md" ]] && pass "copilot sdd-retro present" || warn "copilot sdd-retro missing"
     [[ -f "$copilot/sdd-review.agent.md" ]] && pass "copilot sdd-review present" || warn "copilot sdd-review missing (re-run build-adapters.sh)"
+    [[ -f "$copilot/sdd-audit.agent.md" ]] && pass "copilot sdd-audit present" || warn "copilot sdd-audit missing (re-run build-adapters.sh)"
     [[ -f "$copilot/opponent.agent.md" ]] && pass "copilot opponent.agent.md present" || warn "copilot opponent.agent.md missing (Codex reads the hub path inline)"
   fi
   echo

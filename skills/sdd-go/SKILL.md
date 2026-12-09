@@ -61,10 +61,11 @@ overrides** (the phase skills' "Autopilot?" blocks point back here):
    `bash ~/.sdd/scripts/spec-dispatch.sh <role> <spec-dir>` (headless +
    artifact-verified by design) — don't pause to offer it. A mapped
    single-repo **implement** runs as the loop instead:
-   `bash ~/.sdd/scripts/spec-loop.sh <spec-dir>` — one fresh session per task
-   in `spec-graph.sh` order, gates included. Exit 0 = it reached the Ship
+   `bash ~/.sdd/scripts/spec-loop.sh <spec-dir>` (add `--granularity stage` on
+   frontier models to keep warm context across a stage, and `--time-budget <sec>`
+   when bounding wall-clock time) — gates included. Exit 0 = it reached the Ship
    stage: run the "Open PR" task here. Any other exit stops the chain
-   (1 = two sessions made no progress, 8 = iteration cap, else the
+   (1 = two sessions made no progress, 8 = iteration cap, 9 = time budget, else the
    dispatcher's own code) — report it; never loop on the loop.
    Those two scripts are the only way a phase leaves this CLI — never a
    harness's own delegation tool: the script takes the model from the policy
@@ -75,7 +76,10 @@ overrides** (the phase skills' "Autopilot?" blocks point back here):
    again.
 6. **Every auto-decision is logged.** Autopilot is auditable, not silent:
    Decisions lines for acceptances, markers for unknowns, evidence lines and
-   gate reports exactly as in normal mode.
+   gate reports exactly as in normal mode. If an unattended run hits broken
+   tooling, missing files, bad credentials, or silent tool failures, record the
+   friction (never secrets) with
+   `bash ~/.sdd/scripts/spec-report.sh add <spec-dir> --kind <env|tool|task|harness|credential|flaky> --summary "<what broke>"`.
 7. **Every phase on its own model.** Claude Code honors a skill's `model:`
    only when the user types its command: a phase skill this chain loads with
    the Skill tool gets the effort and keeps the conductor's model. So on
@@ -165,7 +169,7 @@ Report: PR URL (umbrella: one per declared repo), gate verdicts (+ rounds),
 tasks done/total, where the evidence lives (`notes/evidence.md`), anything
 deferred or stubbed. Next: `/sdd:review` — interactive from here on.
 
-## Grounding rules — non-negotiable
+## Grounding
 
 1. Never write a path, ID, or verdict from memory — only from a file read or command run this session.
 2. Re-read the exact artifact lines before acting on them.

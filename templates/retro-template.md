@@ -31,6 +31,12 @@ Already filed, and the defect came back anyway. Not restated — fixed at the ca
 
 - `<path:line>` — <limit> → upgrade when <trigger> (or "none")
 
+## Harness friction reports
+
+From `spec-report.sh list <spec-dir>` (`notes/verification/harness-reports.jsonl`):
+
+- `[HR-001]` (<kind>, x<n>) — <summary> → <kit fix / /sdd:audit follow-up> (or "none")
+
 ## Success metrics check
 
 - MET-001: <measured value / "not yet measurable, check <date>">

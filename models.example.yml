@@ -49,7 +49,7 @@
 #                    low | medium | high | xhigh | max (passed via `--effort`)
 #
 # ROLES map each SDD role to a tier:
-#   skills:  specify, plan, tasks, implement, review, retro, onboard, go
+#   skills:  specify, plan, tasks, implement, review, retro, onboard, go, audit
 #   agents:  orchestrator, opponent, reality-check, security-reviewer,
 #            test-engineer, stack-expert (covers every agents/*-expert.md),
 #            explore (agents/sdd-scout.md — the read-only scout that
@@ -181,6 +181,7 @@ roles:
   onboard: implementation  # briefs are durable planning inputs — keep mid-tier
   review: reasoning  # /sdd:review — PR babysitting + CI triage
   go: reasoning  # /sdd:go autopilot conductor (chained phases keep their own tiers)
+  audit: reasoning  # /sdd:audit — harness & prompt calibration against frontier models
   implement-hard: implement-hard  # [hard] tasks, failed-acceptance retries, gate
                                # follow-ups — escalate instead of repeating a
                                # failure at the tier that produced it

@@ -35,7 +35,7 @@ domain to the skill, who loads it, and the install command:
 | Stripe | Stripe's own plugin ([`stripe/ai`](https://github.com/stripe/ai)): `stripe-best-practices`, `upgrade-stripe` | whichever expert writes the integration, `security-reviewer` |
 | UI / UX | `ui-ux-pro-max` — the design system is generated once at plan time and persisted; implementers read the file, not the 700-line skill | `/sdd:plan`, the Next.js/React/Expo experts |
 | Code review | Claude Code's built-in `code-review` (Codex: `codex review`), once, in the opponent's first round, over the range `<base>...<spec branch>` — findings are leads the gate must reproduce | `opponent` |
-| Security review | Claude Code's built-in `security-review`, once per spec: the branch-wide pass before the first opponent round. Per-task passes run the checklist (Codex has no counterpart; the checklist stands) | `security-reviewer` |
+| Security review | Claude Code's built-in `security-review`, once per spec: the branch-wide pass before the first opponent round (orchestrated `--all` runs consolidate here by default, reserving mid-run `Scope: task` passes for foundational trust boundaries; single-task runs use `Scope: task`) | `security-reviewer` |
 | Every change | ponytail v5 | every code-writing path |
 
 Three rules keep this cheap. A skill is loaded only when the task touches its
