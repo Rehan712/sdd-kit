@@ -193,7 +193,8 @@ unclassified, or annotate a copy with the evidence for each mapping.
 Record actual usage/credits observations before/after in the same unit and their
 source; missing observations or baselines are unknown, never inferred from
 rounds, bytes or model prices. Dispatched Claude runs log their token counts in
-`notes/verification/telemetry.jsonl`; `cost_usd` there is Claude Code's own
+the main checkout's `notes/verification/telemetry.jsonl`, implement runs in the
+worktree's until teardown moves them over; `cost_usd` there is Claude Code's own
 estimate, not a bill. Record executed checks, cache hits, full-log bytes
 and returned-summary bytes as proxies only. Do not change models to claim savings.
 Name a human 14-day defect observation owner and concrete check-back date,

@@ -195,10 +195,10 @@ scan_file() { # <abs-path>
       return (txt ~ /(^|[^a-z])(opponent|reality[- ]check|security[- ]reviewer|either gate|two gates|adversarial gates?|run a gate|self-run gates?|never self-run|gate self-execution|review gate)([^a-z]|$)/)
     }
     function match_rs(txt) {
-      return (txt ~ /<(scratchpad|brainstorm|thinking)>/ || txt ~ /think step[- ]by[- ]step/ || txt ~ /(^|[^a-z])think hard(er)?([^a-z]|$)/ || txt ~ /don.?t overthink|do not overthink/ || txt ~ /(show|write out)( all of)? your reasoning/)
+      return (txt ~ /<(scratchpad|brainstorm|thinking)>/ || txt ~ /think step[- ]by[- ]step/ || txt ~ /(^|[^a-z])think harder([^a-z]|$)/ || txt ~ /(^|[^a-z])think (very |really )?hard([.,;:!]|$| (about|before|and|on|through|to)([^a-z]|$))/ || txt ~ /don.?t overthink|do not overthink/ || txt ~ /(show|write out)( all of)? your reasoning/)
     }
     function match_vr(txt) {
-      return (txt ~ /double[- ]check your work/ || txt ~ /re-verify before responding/ || txt ~ /verify twice/ || txt ~ /re-read each file after editing/ || txt ~ /re-read the exact [a-z ]*lines/)
+      return (txt ~ /double[- ]check your work/ || txt ~ /re-verify before responding/ || txt ~ /verify twice/ || txt ~ /re-read each file after editing/ || txt ~ /re-read the exact ([a-z]+ )?lines? before (you )?(act|edit|chang|respond|answer)/)
     }
     function match_del(txt) {
       if (is_gate_isolation(txt)) return 0
@@ -318,8 +318,8 @@ scan_file() { # <abs-path>
       }
 
       # Explicit prose boosters
-      if (pl ~ /(be|stay) (extra|very|especially) (careful|cautious)/ ||
-          pl ~ /(^|[^a-z])be thorough([^a-z]|$)/ ||
+      if (pl ~ /(^|[^a-z])(be|stay) (extra|very|especially|extremely) (careful|cautious)/ ||
+          pl ~ /(^|[^a-z0-9 ] *|(please|always|and) )be thorough([^a-z]|$)|be thorough[.!;:]/ ||
           pl ~ /do not be lazy|don.?t be lazy/ ||
           prose ~ /!!/) {
         report("warn", "booster-caps", NR, raw)

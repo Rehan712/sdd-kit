@@ -153,8 +153,10 @@ for. A genuinely required sibling change = a new task, not scope creep.
 
 **The checks are not yours to loosen.** Existing tests, `gate_checks` in
 `.specify/stack.yml`, and CI, lint and type configuration decide what passes.
-If one looks wrong, stop and report it; change it only when the task or the
-plan says to.
+Don't delete, skip or relax one unless the task or the plan asks for it. When
+the task changes what one checks (an expected value, a snapshot, a project
+reference), update it to match. If one looks wrong for any other reason, stop
+and report it.
 
 **Ponytail — the smallest *complete* change.** Reuse before writing: the
 plan's pattern anchor and existing helpers first, then the standard library,

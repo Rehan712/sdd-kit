@@ -1,7 +1,9 @@
 # Versioned verification workflow
 
-New specs run in `fast` mode; a spec opts in to `strict` with
-`verification_contract: 1` (see [the modes](#configurable-verification-modes)). The
+New specs run in `fast` mode. For `strict`, create the spec with `new-spec.sh
+--verification strict`, or replace the `verification_mode:` line of an existing
+one with `verification_contract: 1` (see
+[the modes](#configurable-verification-modes)). The
 [verification contract](https://github.com/Rehan712/sdd-kit/blob/main/templates/verification-contract.md) defines typed tests,
 shared FM/INV rows, command configuration, structured returns and report grammar.
 Legacy captures remain readable; current gates still require proof freshness.
@@ -138,8 +140,14 @@ to `spec-gate.sh floor` (or `round --ensure-floor --force-suite`) to run
 ## Protect the checks
 
 The floor runs the tests and `gate_checks` of the spec's own branch, so an
-agent that can edit them can make them pass. Implementers are told to leave
-existing tests and check configuration alone unless the task says otherwise, and
-the opponent looks for loosened ones. Only your repository host can enforce it:
-list the test folders, `.specify/stack.yml` and the CI configuration in
-`CODEOWNERS`, and require a code-owner review before merge.
+agent that can edit them can make them pass. Implementers are told not
+to delete, skip or relax existing tests and check configuration unless the task
+asks for it, and the opponent looks for loosened ones. Only your repository host can
+enforce it: list the test folders, `.specify/stack.yml`, the CI configuration and
+`CODEOWNERS` itself in `CODEOWNERS`, and require a code-owner review before merge.
+
+GitHub doesn't let authors approve their own pull requests. If you work alone,
+put the rule in a ruleset with the repository admin role on its bypass list, set
+to "For pull requests only", and merge on the pull request page yourself. An
+agent signed in as you has the same bypass; `/sdd:review` tells it never to use
+`--admin`.

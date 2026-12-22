@@ -420,7 +420,7 @@ build_command() {
     for d in ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"} ${READ_DIRS[@]+"${READ_DIRS[@]}"}; do [[ "$d" == "$HUB_DIR" ]] || CMD+=(--add-dir "$d"); done
     ;;
   claude)
-    CMD=(claude -p "$PROMPT" --dangerously-skip-permissions --output-format json)
+    CMD=(claude -p "$PROMPT" --dangerously-skip-permissions --output-format stream-json --verbose)
     m="$(policy get "$ROLE" claude model 2>/dev/null)" || m=""
     e="$(policy get "$ROLE" claude effort 2>/dev/null)" || e=""
     [[ -n "$m" ]] && CMD+=(--model "$m")
@@ -478,12 +478,14 @@ attempt_started="$started"
 START_DAY="$(date +%Y-%m-%d)"
 
 # claude_result <usage-file>
-# `claude -p --output-format json` prints one result object, or an array that
-# ends with it when the user's settings turn verbose on. Print the text the
-# default format would have printed, so the capture and the usage-limit patterns
-# read what they always did, and leave the run's token counts in <usage-file>.
-# modelUsage is summed because `usage` leaves subagents out. A line without a
-# whole result object passes through as it is.
+# `claude -p --output-format stream-json` prints one JSON message per line and a
+# result message when each turn ends. Print the text the default format would
+# have printed, so the capture and the usage-limit patterns read what they
+# always did, and leave the run's token counts in <usage-file>. Each result's
+# modelUsage is the running total, subagents included, so the last one counts
+# (a crash can report zeros: those are skipped). A line that is not a JSON
+# message passes through as it is. Other messages, and one cut off mid-write, are
+# dropped: a tool's output in them could read as our own usage limit.
 # shortcut: \uXXXX escapes are dropped from the text, upgrade when the CLI
 # escapes printable characters that way (today: control and invisible ones).
 claude_result() { # reads stdin
@@ -495,43 +497,41 @@ claude_result() { # reads stdin
       return s "\n"
     }
     BEGIN { slash = sprintf("%c", 1); quote = sprintf("%c", 2) }
+    substr($0, 1, 2) != "{\"" { print; fflush(); next }
+    !index($0, "\"type\":\"result\"") { next }
     {
       # Escaped backslashes and quotes become bytes JSON never holds raw. A split
       # on quotes then puts strings in the even parts, and the brackets and
       # numbers between them in the odd ones.
-      line = $0; found = depth = 0
+      line = $0; depth = 0; kind = said = models = ""; cost = "null"; split("", sum)
       gsub(/\\\\/, slash, line); gsub(/\\"/, quote, line)
-      top = line ~ /^\[/ ? 2 : 1
       n = split(line, part, "\"")
       for (i = 1; i <= n; i++) {
         s = part[i]
         if (i % 2 == 0) {
-          if (part[i + 1] ~ /^:/) key[depth] = s
-          else if (depth == top && key[top] == "type") kind = s
-          else if (depth == top && key[top] == "result") answer = text(s)
-          else if (depth == top + 1 && key[top] == "earlier_results") earlier = earlier text(s)
-          else if (depth == top + 1 && key[top] == "errors") errors = errors text(s)
+          if (part[i + 1] ~ /^:/) {
+            key[depth] = s
+            if (depth == 2 && key[1] == "modelUsage") models = models (models == "" ? "" : " ") s
+          } else if (depth == 1 && key[1] == "type") kind = s
+          else if ((depth == 1 && key[1] == "result") || (depth == 2 && key[1] == "errors")) said = said text(s)
           continue
         }
         if (match(s, /^:[0-9][0-9.eE+-]*/)) {
-          number = substr(s, 2, RLENGTH - 1)
-          if (depth == top && key[top] == "total_cost_usd") cost = number
-          if (depth == top + 2 && key[top] == "modelUsage") sum[key[depth]] += number
+          if (depth == 1 && key[1] == "total_cost_usd") cost = substr(s, 2, RLENGTH - 1)
+          if (depth == 3 && key[1] == "modelUsage") sum[key[3]] += substr(s, 2, RLENGTH - 1)
         }
         gsub(/[^\[\]{}]/, "", s)
-        for (j = 1; j <= length(s); j++) {
-          if (index("[{", substr(s, j, 1))) {
-            if (++depth == top) { kind = answer = earlier = errors = ""; cost = "null"; split("", sum) }
-          } else if (depth-- == top && kind == "result") {
-            found = 1; said = earlier answer errors; usage = ""
-            if (sum["inputTokens"] + sum["outputTokens"] + sum["cacheReadInputTokens"] + sum["cacheCreationInputTokens"] > 0)
-              usage = sprintf("\"input_tokens\":%.0f,\"output_tokens\":%.0f,\"cache_read_tokens\":%.0f,\"cache_write_tokens\":%.0f,\"cost_usd\":%s", \
-                sum["inputTokens"], sum["outputTokens"], sum["cacheReadInputTokens"], sum["cacheCreationInputTokens"], cost)
-          }
-        }
+        for (j = 1; j <= length(s); j++) depth += index("[{", substr(s, j, 1)) ? 1 : -1
       }
-      if (found) printf "%s", said
-      else print
+      if (kind != "result") next
+      if (turns++) print ""
+      if (said == "") print
+      else printf "%s", said
+      fflush()
+      if (sum["inputTokens"] + sum["outputTokens"] + sum["cacheReadInputTokens"] + sum["cacheCreationInputTokens"] == 0) next
+      gsub(/[^ -~]/, "", models)   # the two stand-in bytes too, so the name stays valid JSON
+      usage = sprintf("\"input_tokens\":%.0f,\"output_tokens\":%.0f,\"cache_read_tokens\":%.0f,\"cache_write_tokens\":%.0f,\"cost_usd\":%s,\"models_used\":\"%s\"", \
+        sum["inputTokens"], sum["outputTokens"], sum["cacheReadInputTokens"], sum["cacheCreationInputTokens"], cost, models)
     }
     END { if (usage != "") print usage > ENVIRON["USAGE_FILE"] }
   '
@@ -638,7 +638,7 @@ record_telemetry() {
   [[ -f "$CAP" ]] && t_bytes="$(wc -c < "$CAP" | tr -d ' ')"
   t_ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   t_usage="$(cat "$CAP.usage" 2>/dev/null)"
-  [[ -n "$t_usage" ]] || t_usage='"input_tokens":null,"output_tokens":null,"cache_read_tokens":null,"cache_write_tokens":null,"cost_usd":null'
+  [[ -n "$t_usage" ]] || t_usage='"input_tokens":null,"output_tokens":null,"cache_read_tokens":null,"cache_write_tokens":null,"cost_usd":null,"models_used":null'
   t_file="$LIVE_SPEC/notes/verification/telemetry.jsonl"
   mkdir -p "$LIVE_SPEC/notes/verification" 2>/dev/null || return 0
   T_TS="$t_ts" T_ROLE="$ROLE" T_CLI="$t_cli" T_MODEL="$t_model" T_EFFORT="$t_effort" \

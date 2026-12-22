@@ -15,7 +15,7 @@ test_brief_carries_the_task_its_requirements_and_named_plan_sections() {
   run_rc 0 "$BRIEF" "$spec" T003 --stdout
   assert_contains "$OUT" 'Mode: implementation'
   assert_contains "$OUT" 'Source revision: '
-  assert_contains "$OUT" 'change it only when the task or the plan says to' 'the brief lets an implementer loosen the checks'
+  assert_contains "$OUT" 'Do not delete, skip or relax one unless the task or the plan asks for it' 'the brief lets an implementer loosen the checks'
   assert_contains "$OUT" '**T003** [hard] — Reject expired keys in auth middleware'
   assert_contains "$OUT" '*Verify:* `bun test --filter keys.expired`'
   assert_contains "$OUT" '**REQ-001:** A leaked or forgotten API key'

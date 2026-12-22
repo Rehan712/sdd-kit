@@ -284,13 +284,23 @@ test_sdd_audit_edge_cases_and_worktree_aggregation() {
   done
 
   local line
-  for line in 'booster-caps|Be thorough.' 'booster-caps|Stay very careful here.' \
-    'reasoning-scaffold|Think hard about the design.' \
-    'verification-ritual|Re-read the exact artifact lines before acting on them.'; do
+  for line in 'booster-caps|- **Be thorough.**' 'booster-caps|Be extremely careful here.' \
+    'reasoning-scaffold|Think hard about the design.' 'reasoning-scaffold|Think really hard.' 'booster-caps|You must be thorough.' \
+    'verification-ritual|Re-read the exact artifact lines before acting on them.' \
+    'verification-ritual|Re-read the exact line before editing.'; do
     printf '# Rules\n%s\n' "${line#*|}" > "$proj/CLAUDE.md"
     run_rc 1 "$SCRIPTS/sdd-audit.sh" "$proj" --tsv --strict
     assert_contains "$OUT" "${line%%|*}" "missed: ${line#*|}"
   done
+  # The same words in ordinary prose are not a finding.
+  cat > "$proj/CLAUDE.md" <<'EOF'
+# Rules
+If you think hard-coded values are needed, ask first. Most people think
+hard limits are fine. Maybe very careful users will notice.
+Migrations must be thorough and reversible.
+Re-read the exact failing lines from the CI log.
+EOF
+  run_rc 0 "$SCRIPTS/sdd-audit.sh" "$proj" --strict
 
   # Current models and single/double/triple/quadruple-backtick spans (R3-001) must NOT trigger.
   cat > "$proj/CLAUDE.md" <<'EOF'
@@ -482,40 +492,81 @@ EOF
   fi
 }
 
-# A Claude run returns JSON: the transcript still reads as text, and the row
-# carries the token counts of every model the run used.
+# A Claude run prints JSON messages: the transcript still reads as text, and the
+# row carries the run's token counts over every model it used.
 test_spec_dispatch_logs_claude_token_counts() {
-  local kit="$SANDBOX/tok-kit" bin="$SANDBOX/tokbin" spec="$SANDBOX/tok-proj/.specify/specs/001-tok" shape
+  local kit="$SANDBOX/tok-kit" bin="$SANDBOX/tokbin" spec="$SANDBOX/tok-proj/.specify/specs/001-tok"
   mkdir -p "$kit" "$bin" "$spec"
   copy_kit "$KIT_DIR" "$kit" scripts || { fixture_build_failed 'token kit scripts'; return 1; }
   printf 'tiers:\n  reasoning:\n    claude_model: opus\nroles:\n  plan: reasoning\n' > "$kit/models.yml"
   printf -- '---\nspec_id: 001-tok\n---\n# Spec\n' > "$spec/spec.md"
   printf -- '---\nspec: 001-tok\nplan_review: SOUND\n---\n# Status\n' > "$spec/STATUS.md"
 
-  # Key order as Claude Code 2.1.355 prints it: "type" comes late.
-  cat > "$bin/object.json" <<'EOF'
-{"duration_api_ms":5,"total_cost_usd":0.1234,"usage":{"input_tokens":10,"output_tokens":20},"modelUsage":{"claude-opus-5-5":{"inputTokens":100,"outputTokens":200,"cacheReadInputTokens":3000,"cacheCreationInputTokens":400,"costUSD":0.12},"claude-haiku-5-5":{"inputTokens":1,"outputTokens":2,"cacheReadInputTokens":3,"cacheCreationInputTokens":4,"costUSD":0.0034}},"permission_denials":[{"tool_name":"Bash","tool_input":{"result":"NOT THE ANSWER"}}],"is_error":false,"subtype":"success","earlier_results":["Plan drafted"],"result":"Wrote \"plan.md\"\nC:\\new {\"type\":\"result\"}","type":"result","uuid":"x"}
+  # As Claude Code 2.1.355 prints them: "type" comes late in a result, every turn
+  # ends with one, and its totals are running totals.
+  cat > "$bin/stream.jsonl" <<'EOF'
+{"type":"system","subtype":"init","model":"claude-opus-5-5"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"{\"type\":\"result\"} NOT AN ANSWER"}]}}
+{"total_cost_usd":0.05,"modelUsage":{"claude-opus-5-5":{"inputTokens":50,"outputTokens":60,"cacheReadInputTokens":70,"cacheCreationInputTokens":80}},"subtype":"success","result":"Plan drafted","type":"result"}
+{"duration_api_ms":5,"total_cost_usd":0.1234,"usage":{"input_tokens":10,"output_tokens":20},"modelUsage":{"claude-opus-5-5[1m]":{"inputTokens":100,"outputTokens":200,"cacheReadInputTokens":3000,"cacheCreationInputTokens":400,"costUSD":0.12},"claude-haiku-5-5":{"inputTokens":1,"outputTokens":2,"cacheReadInputTokens":3,"cacheCreationInputTokens":4,"costUSD":0.0034}},"permission_denials":[{"tool_name":"Bash","tool_input":{"result":"NOT AN ANSWER"}}],"is_error":false,"subtype":"success","result":"Wrote \"plan.md\"\nC:\\new {\"type\":\"result\"}","type":"result","uuid":"x"}
 EOF
-  # With verbose on in the user's settings the same object ends an array.
-  { printf '[{"type":"system","subtype":"init"},'; tr -d '\n' < "$bin/object.json"; echo ']'; } > "$bin/array.json"
-
-  for shape in object array; do
-    cat > "$bin/claude" <<EOF
+  cat > "$bin/claude" <<EOF
 #!/bin/sh
-case "\$*" in *"--output-format json"*) ;; *) echo "not asked for JSON"; exit 1 ;; esac
+case "\$*" in *"--output-format stream-json --verbose"*) ;; *) echo "not asked for JSON"; exit 1 ;; esac
 printf -- "---\nupdated: $(date +%Y-%m-%d)\n---\n# Plan\n" > "$spec/plan.md"
-cat "$bin/$shape.json"
+cat "$bin/stream.jsonl"
 EOF
-    chmod +x "$bin/claude"
-    rm -f "$spec/notes/verification/telemetry.jsonl"
-    run_rc 0 env PATH="$bin:$PATH" bash "$kit/scripts/spec-dispatch.sh" plan "$spec" --to claude
-    assert_contains "$OUT" $'Plan drafted\nWrote "plan.md"\nC:\\new {"type":"result"}' "$shape: the answer is not readable text"
-    assert_not_contains "$OUT" 'modelUsage' "$shape: the transcript shows raw JSON"
-    assert_not_contains "$OUT" 'NOT THE ANSWER' "$shape: a denied tool call was printed as the answer"
-    assert_contains "$(cat "$spec/notes/verification/telemetry.jsonl")" \
-      '"input_tokens":101,"output_tokens":202,"cache_read_tokens":3003,"cache_write_tokens":404,"cost_usd":0.1234}'
-  done
+  chmod +x "$bin/claude"
+  run_rc 0 env PATH="$bin:$PATH" bash "$kit/scripts/spec-dispatch.sh" plan "$spec" --to claude
+  assert_contains "$OUT" $'Plan drafted\n\nWrote "plan.md"\nC:\\new {"type":"result"}' 'the answers are not readable text'
+  assert_not_contains "$OUT" 'modelUsage' 'the transcript shows raw JSON'
+  assert_not_contains "$OUT" 'NOT AN ANSWER' 'the transcript shows text that is no answer'
+  assert_contains "$(cat "$spec/notes/verification/telemetry.jsonl")" \
+    '"input_tokens":101,"output_tokens":202,"cache_read_tokens":3003,"cache_write_tokens":404,"cost_usd":0.1234,"models_used":"claude-opus-5-5[1m] claude-haiku-5-5"}'
   assert_eq '' "$(find "$spec/notes" -name '*.usage')" 'the token sidecar was left behind'
+
+  # A result without any text still leaves its reason in the transcript.
+  printf '#!/bin/sh\necho '"'"'{"subtype":"error_during_execution","is_error":true,"modelUsage":{},"type":"result"}'"'"'\nexit 1\n' > "$bin/claude"
+  run_rc 6 env PATH="$bin:$PATH" bash "$kit/scripts/spec-dispatch.sh" plan "$spec" --to claude
+  assert_contains "$OUT" 'error_during_execution' 'a failed run left a blank transcript'
+
+  # Killed while it printed a tool's output: what that output says is not our limit.
+  printf '#!/bin/sh\nprintf %%s '"'"'{"type":"user","message":{"content":"You have hit your usage limit"'"'"'\nkill -9 $$\n' > "$bin/claude"
+  run_rc 6 env PATH="$bin:$PATH" bash "$kit/scripts/spec-dispatch.sh" plan "$spec" --to claude
+  assert_not_contains "$OUT" 'hit your usage limit' 'half a message reached the transcript'
+}
+
+# Git ignores the telemetry, so teardown moves the worktree's rows to the main
+# checkout, where the retro reads them. A spec that tracks the file gets its
+# rows with the merge: a copy would block the pull.
+test_worktree_teardown_keeps_telemetry() {
+  local repo="$SANDBOX/td" spec=.specify/specs/001-td rows wt
+  rows="$spec/notes/verification/telemetry.jsonl"
+  mkdir -p "$repo/$spec/notes/verification"
+  printf -- '---\nspec_id: 001-td\n---\n# Spec\n' > "$repo/$spec/spec.md"
+  printf '/verification/telemetry.jsonl\n' > "$repo/$spec/notes/.gitignore"
+  { fixture_git -C "$repo" init -q && fixture_git -C "$repo" add . && fixture_git -C "$repo" commit -qm init; } \
+    || { fixture_build_failed 'teardown repo'; return 1; }
+  echo '{"role":"plan"}' > "$repo/$rows"
+  wt="$("$SCRIPTS/spec-worktree.sh" "$repo/$spec" 2>/dev/null | tail -1)"
+  [[ -d "$wt/$spec" ]] || { t_fail 'no worktree was cut'; return; }
+  mkdir -p "$wt/${rows%/*}"
+  echo '{"role":"implement"}' > "$wt/$rows"
+  # Named from inside the worktree, which is about to go.
+  run_rc 0 "$SCRIPTS/spec-worktree.sh" --remove --delete-branch "$wt/$spec"
+  assert_contains "$OUT" 'deleted branch spec/001-td'
+  [[ ! -d "$wt" ]] || t_fail 'the worktree is still there'
+  assert_eq $'{"role":"plan"}\n{"role":"implement"}' "$(cat "$repo/$rows")" 'the rows of the worktree were not kept'
+
+  rm "$repo/$rows"
+  { fixture_git -C "$repo" rm -q "$spec/notes/.gitignore" && fixture_git -C "$repo" commit -qm 'track telemetry'; } \
+    || { fixture_build_failed 'tracking repo'; return 1; }
+  wt="$("$SCRIPTS/spec-worktree.sh" "$repo/$spec" 2>/dev/null | tail -1)"
+  mkdir -p "$wt/${rows%/*}"
+  echo '{"role":"implement"}' > "$wt/$rows"
+  { fixture_git -C "$wt" add . && fixture_git -C "$wt" commit -qm rows; } || { fixture_build_failed 'tracked rows'; return 1; }
+  run_rc 0 "$SCRIPTS/spec-worktree.sh" --remove "$repo/$spec"
+  [[ ! -e "$repo/$rows" ]] || t_fail 'a tracked telemetry file was copied as well'
 }
 
 test_spec_dispatch_failover_budget_and_telemetry() {
