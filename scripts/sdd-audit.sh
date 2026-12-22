@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # sdd-audit.sh — deterministic harness and prompt anti-pattern auditor.
 #
-# Scans the SDD kit (--kit) or a project's instruction surface for harness
+# Scans the SDD kit (--kit: skills and their references, agents, templates, the
+# constitution and the model policy) or a project's instruction surface for harness
 # anti-patterns that hobble frontier models (boosters, reasoning scaffolds,
 # verification rituals, standing delegation mandates, retired model fossils,
 # oversized skills >24 KB, and banned-phrase output rules) while preserving
@@ -77,15 +78,17 @@ add_file() {
 }
 
 if (( KIT_MODE )); then
-  for f in "$ROOT"/skills/*/SKILL.md; do
+  for f in "$ROOT"/skills/*/SKILL.md "$ROOT"/plugin/skills/*/SKILL.md; do
     [[ ! -L "${f%/*}" ]] || continue
     add_file "$f"
+    for ref in "${f%/*}"/references/*.md; do add_file "$ref"; done
   done
   for f in "$ROOT"/agents/*.md; do
     add_file "$f"
   done
+  while IFS= read -r f; do add_file "$f"; done \
+    < <(find "$ROOT/templates" -type f -name '*.md' 2>/dev/null | sort)
   add_file "$ROOT/constitution.md"
-  add_file "$ROOT/templates/stack-routing.md"
   add_file "$ROOT/models.example.yml"
   add_file "$ROOT/models.yml"
 else
@@ -192,10 +195,10 @@ scan_file() { # <abs-path>
       return (txt ~ /(^|[^a-z])(opponent|reality[- ]check|security[- ]reviewer|either gate|two gates|adversarial gates?|run a gate|self-run gates?|never self-run|gate self-execution|review gate)([^a-z]|$)/)
     }
     function match_rs(txt) {
-      return (txt ~ /<(scratchpad|brainstorm|thinking)>/ || txt ~ /think step[- ]by[- ]step/ || txt ~ /(^|[^a-z])think harder([^a-z]|$)/ || txt ~ /don.?t overthink|do not overthink/ || txt ~ /(show|write out)( all of)? your reasoning/)
+      return (txt ~ /<(scratchpad|brainstorm|thinking)>/ || txt ~ /think step[- ]by[- ]step/ || txt ~ /(^|[^a-z])think hard(er)?([^a-z]|$)/ || txt ~ /don.?t overthink|do not overthink/ || txt ~ /(show|write out)( all of)? your reasoning/)
     }
     function match_vr(txt) {
-      return (txt ~ /double[- ]check your work/ || txt ~ /re-verify before responding/ || txt ~ /verify twice/ || txt ~ /re-read each file after editing/)
+      return (txt ~ /double[- ]check your work/ || txt ~ /re-verify before responding/ || txt ~ /verify twice/ || txt ~ /re-read each file after editing/ || txt ~ /re-read the exact [a-z ]*lines/)
     }
     function match_del(txt) {
       if (is_gate_isolation(txt)) return 0
@@ -264,7 +267,7 @@ scan_file() { # <abs-path>
 
       # Retired model fossils apply to both YAML policies and markdown prose
       # (inline backticks in markdown are already stripped by clean_prose).
-      if (low ~ /(^|[^a-z0-9_-])(claude-2([.-][0-9]+)?|claude-3([.-][0-9]+)*(-[a-z0-9]+([.-][a-z0-9]+)*)?|claude-instant(-[0-9]+(\.[0-9]+)*)?|claude-(opus|sonnet)-4[.-]0(-[0-9]+)?|claude-sonnet-4[.-]5(-[0-9]+)?|gpt-4o(-[a-z0-9]+([.-][a-z0-9]+)*)?|gpt-4-turbo(-[a-z0-9]+([.-][a-z0-9]+)*)?|o1-preview(-[0-9]+(-[0-9]+)*)?)([^a-z0-9_.-]|\.[^a-z0-9]|\.$|$)/) {
+      if (low ~ /(^|[^a-z0-9_-])(claude-2([.-][0-9]+)?|claude-3([.-][0-9]+)*(-[a-z0-9]+([.-][a-z0-9]+)*)?|claude-instant(-[0-9]+(\.[0-9]+)*)?|claude-(opus|sonnet)-4[.-]0(-[0-9]+)?|claude-(opus|sonnet)-4-20[0-9]+|claude-opus-4[.-]1(-[0-9]+)?|claude-sonnet-4[.-]5(-[0-9]+)?|gpt-4o(-[a-z0-9]+([.-][a-z0-9]+)*)?|gpt-4-turbo(-[a-z0-9]+([.-][a-z0-9]+)*)?|o1-preview(-[0-9]+(-[0-9]+)*)?)([^a-z0-9_.-]|\.[^a-z0-9]|\.$|$)/) {
         # Skip comments in YAML that explicitly document retirement.
         if (!(is_yaml && raw ~ /^[[:space:]]*#/ && low ~ /retire|old|legacy/)) {
           report("warn", "retired-model-fossil", NR, raw)
@@ -315,7 +318,8 @@ scan_file() { # <abs-path>
       }
 
       # Explicit prose boosters
-      if (pl ~ /be extra (careful|cautious)/ ||
+      if (pl ~ /(be|stay) (extra|very|especially) (careful|cautious)/ ||
+          pl ~ /(^|[^a-z])be thorough([^a-z]|$)/ ||
           pl ~ /do not be lazy|don.?t be lazy/ ||
           prose ~ /!!/) {
         report("warn", "booster-caps", NR, raw)

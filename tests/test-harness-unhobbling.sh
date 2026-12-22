@@ -273,6 +273,7 @@ test_sdd_audit_edge_cases_and_worktree_aggregation() {
   for m in \
     claude-2 claude-2.1 claude-3-5-sonnet-20241022 claude-3.5-sonnet claude-3.7-sonnet \
     claude-instant claude-instant-1.2 claude-opus-4-0-20250514 claude-opus-4.0 \
+    claude-opus-4-20250514 claude-opus-4-1-20250805 claude-opus-4.1 \
     claude-sonnet-4-5-20250929 claude-sonnet-4.5 gpt-4o-mini gpt-4-turbo-preview o1-preview-2024-09-12; do
     printf '# Models\nUse %s\n' "$m" > "$proj/CLAUDE.md"
     run_rc 1 "$SCRIPTS/sdd-audit.sh" "$proj" --tsv --strict
@@ -280,6 +281,15 @@ test_sdd_audit_edge_cases_and_worktree_aggregation() {
     printf '# Models\nUse %s.\n' "$m" > "$proj/CLAUDE.md"
     run_rc 1 "$SCRIPTS/sdd-audit.sh" "$proj" --tsv --strict
     assert_contains "$OUT" 'retired-model-fossil' "missed sentence-ending retired model: $m."
+  done
+
+  local line
+  for line in 'booster-caps|Be thorough.' 'booster-caps|Stay very careful here.' \
+    'reasoning-scaffold|Think hard about the design.' \
+    'verification-ritual|Re-read the exact artifact lines before acting on them.'; do
+    printf '# Rules\n%s\n' "${line#*|}" > "$proj/CLAUDE.md"
+    run_rc 1 "$SCRIPTS/sdd-audit.sh" "$proj" --tsv --strict
+    assert_contains "$OUT" "${line%%|*}" "missed: ${line#*|}"
   done
 
   # Current models and single/double/triple/quadruple-backtick spans (R3-001) must NOT trigger.
@@ -396,6 +406,18 @@ test_sdd_audit_passes_strict_on_hermetic_kit() {
   printf 'tiers:\n  old:\n    claude_model: claude-3.5-sonnet\n' > "$kit/models.yml"
   run_rc 1 bash "$kit/scripts/sdd-audit.sh" --kit --strict
   assert_contains "$OUT" '[retired-model-fossil]'
+
+  # The scan reaches every file an agent is told to read, not only skills and agents.
+  local f
+  mkdir -p "$kit/skills/planted/references" "$kit/plugin/skills/planted" "$kit/templates/stack-overlays"
+  for f in skills/planted/references/a.md plugin/skills/planted/SKILL.md templates/stack-overlays/planted.md; do
+    printf '# Planted\nThink step by step.\n' > "$kit/$f"
+  done
+  printf '# Planted\n' > "$kit/skills/planted/SKILL.md"
+  run_rc 1 bash "$kit/scripts/sdd-audit.sh" --kit --strict
+  for f in skills/planted/references/a.md plugin/skills/planted/SKILL.md templates/stack-overlays/planted.md; do
+    assert_contains "$OUT" "$f:2" "the kit scan skipped $f"
+  done
 }
 
 # --- spec-dispatch.sh resource signals, --stage, --time-budget, telemetry -----
@@ -460,6 +482,42 @@ EOF
   fi
 }
 
+# A Claude run returns JSON: the transcript still reads as text, and the row
+# carries the token counts of every model the run used.
+test_spec_dispatch_logs_claude_token_counts() {
+  local kit="$SANDBOX/tok-kit" bin="$SANDBOX/tokbin" spec="$SANDBOX/tok-proj/.specify/specs/001-tok" shape
+  mkdir -p "$kit" "$bin" "$spec"
+  copy_kit "$KIT_DIR" "$kit" scripts || { fixture_build_failed 'token kit scripts'; return 1; }
+  printf 'tiers:\n  reasoning:\n    claude_model: opus\nroles:\n  plan: reasoning\n' > "$kit/models.yml"
+  printf -- '---\nspec_id: 001-tok\n---\n# Spec\n' > "$spec/spec.md"
+  printf -- '---\nspec: 001-tok\nplan_review: SOUND\n---\n# Status\n' > "$spec/STATUS.md"
+
+  # Key order as Claude Code 2.1.355 prints it: "type" comes late.
+  cat > "$bin/object.json" <<'EOF'
+{"duration_api_ms":5,"total_cost_usd":0.1234,"usage":{"input_tokens":10,"output_tokens":20},"modelUsage":{"claude-opus-5-5":{"inputTokens":100,"outputTokens":200,"cacheReadInputTokens":3000,"cacheCreationInputTokens":400,"costUSD":0.12},"claude-haiku-5-5":{"inputTokens":1,"outputTokens":2,"cacheReadInputTokens":3,"cacheCreationInputTokens":4,"costUSD":0.0034}},"permission_denials":[{"tool_name":"Bash","tool_input":{"result":"NOT THE ANSWER"}}],"is_error":false,"subtype":"success","earlier_results":["Plan drafted"],"result":"Wrote \"plan.md\"\nC:\\new {\"type\":\"result\"}","type":"result","uuid":"x"}
+EOF
+  # With verbose on in the user's settings the same object ends an array.
+  { printf '[{"type":"system","subtype":"init"},'; tr -d '\n' < "$bin/object.json"; echo ']'; } > "$bin/array.json"
+
+  for shape in object array; do
+    cat > "$bin/claude" <<EOF
+#!/bin/sh
+case "\$*" in *"--output-format json"*) ;; *) echo "not asked for JSON"; exit 1 ;; esac
+printf -- "---\nupdated: $(date +%Y-%m-%d)\n---\n# Plan\n" > "$spec/plan.md"
+cat "$bin/$shape.json"
+EOF
+    chmod +x "$bin/claude"
+    rm -f "$spec/notes/verification/telemetry.jsonl"
+    run_rc 0 env PATH="$bin:$PATH" bash "$kit/scripts/spec-dispatch.sh" plan "$spec" --to claude
+    assert_contains "$OUT" $'Plan drafted\nWrote "plan.md"\nC:\\new {"type":"result"}' "$shape: the answer is not readable text"
+    assert_not_contains "$OUT" 'modelUsage' "$shape: the transcript shows raw JSON"
+    assert_not_contains "$OUT" 'NOT THE ANSWER' "$shape: a denied tool call was printed as the answer"
+    assert_contains "$(cat "$spec/notes/verification/telemetry.jsonl")" \
+      '"input_tokens":101,"output_tokens":202,"cache_read_tokens":3003,"cache_write_tokens":404,"cost_usd":0.1234}'
+  done
+  assert_eq '' "$(find "$spec/notes" -name '*.usage')" 'the token sidecar was left behind'
+}
+
 test_spec_dispatch_failover_budget_and_telemetry() {
   # Minor #2 (R1) / Minor #5 (R2): Failover decrements remaining time budget on
   # attempt 2 and records per-attempt telemetry for both the rate-limited CLI and
@@ -493,7 +551,9 @@ EOF
   cat > "$SANDBOX/fobin/claude" <<'EOF'
 #!/bin/sh
 sleep 2
-echo "You've hit your limit · resets 11pm" >&2
+cat <<'JSON'
+{"total_cost_usd":0,"modelUsage":{},"is_error":true,"subtype":"success","result":"You've hit your limit · resets 11pm","type":"result"}
+JSON
 exit 1
 EOF
   chmod +x "$SANDBOX/fobin/claude"
@@ -526,6 +586,7 @@ EOF
   assert_contains "$row1" '"cli":"claude"'
   assert_contains "$row1" '"attempts":1'
   assert_contains "$row1" '"exit":7'
+  assert_contains "$row1" '"input_tokens":null' 'a run that used no tokens logged a count'
   assert_contains "$row1" '"verified":false'
   assert_contains "$row2" '"cli":"codex"'
   assert_contains "$row2" '"attempts":2'

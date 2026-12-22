@@ -420,7 +420,7 @@ build_command() {
     for d in ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"} ${READ_DIRS[@]+"${READ_DIRS[@]}"}; do [[ "$d" == "$HUB_DIR" ]] || CMD+=(--add-dir "$d"); done
     ;;
   claude)
-    CMD=(claude -p "$PROMPT" --dangerously-skip-permissions)
+    CMD=(claude -p "$PROMPT" --dangerously-skip-permissions --output-format json)
     m="$(policy get "$ROLE" claude model 2>/dev/null)" || m=""
     e="$(policy get "$ROLE" claude effort 2>/dev/null)" || e=""
     [[ -n "$m" ]] && CMD+=(--model "$m")
@@ -468,7 +468,7 @@ fi
 
 mkdir -p "$dispatch_dir" || exit 6
 CAP="$(mktemp "$CAP")" || exit 6
-trap 'rm -f "$CAP.last-message" "$CAP.classify" "$CAP.readiness"' EXIT
+trap 'rm -f "$CAP.last-message" "$CAP.classify" "$CAP.readiness" "$CAP.usage"' EXIT
 bash "$STATUS_SH" set "$LIVE_SPEC" active_tool "$CLI" >/dev/null 2>&1 \
   || echo "  ${YELLOW}!${RESET} could not set active_tool in STATUS.md (continuing)" >&2
 
@@ -477,9 +477,70 @@ started=$(date +%s)
 attempt_started="$started"
 START_DAY="$(date +%Y-%m-%d)"
 
+# claude_result <usage-file>
+# `claude -p --output-format json` prints one result object, or an array that
+# ends with it when the user's settings turn verbose on. Print the text the
+# default format would have printed, so the capture and the usage-limit patterns
+# read what they always did, and leave the run's token counts in <usage-file>.
+# modelUsage is summed because `usage` leaves subagents out. A line without a
+# whole result object passes through as it is.
+# shortcut: \uXXXX escapes are dropped from the text, upgrade when the CLI
+# escapes printable characters that way (today: control and invisible ones).
+claude_result() { # reads stdin
+  USAGE_FILE="$1" LC_ALL=C awk '
+    function text(s) {
+      gsub(/\\n/, "\n", s); gsub(/\\t/, "\t", s); gsub(/\\[rbf]/, "", s)
+      gsub(/\\u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]/, "", s)
+      gsub(quote, "\"", s); gsub(slash, "\\", s)
+      return s "\n"
+    }
+    BEGIN { slash = sprintf("%c", 1); quote = sprintf("%c", 2) }
+    {
+      # Escaped backslashes and quotes become bytes JSON never holds raw. A split
+      # on quotes then puts strings in the even parts, and the brackets and
+      # numbers between them in the odd ones.
+      line = $0; found = depth = 0
+      gsub(/\\\\/, slash, line); gsub(/\\"/, quote, line)
+      top = line ~ /^\[/ ? 2 : 1
+      n = split(line, part, "\"")
+      for (i = 1; i <= n; i++) {
+        s = part[i]
+        if (i % 2 == 0) {
+          if (part[i + 1] ~ /^:/) key[depth] = s
+          else if (depth == top && key[top] == "type") kind = s
+          else if (depth == top && key[top] == "result") answer = text(s)
+          else if (depth == top + 1 && key[top] == "earlier_results") earlier = earlier text(s)
+          else if (depth == top + 1 && key[top] == "errors") errors = errors text(s)
+          continue
+        }
+        if (match(s, /^:[0-9][0-9.eE+-]*/)) {
+          number = substr(s, 2, RLENGTH - 1)
+          if (depth == top && key[top] == "total_cost_usd") cost = number
+          if (depth == top + 2 && key[top] == "modelUsage") sum[key[depth]] += number
+        }
+        gsub(/[^\[\]{}]/, "", s)
+        for (j = 1; j <= length(s); j++) {
+          if (index("[{", substr(s, j, 1))) {
+            if (++depth == top) { kind = answer = earlier = errors = ""; cost = "null"; split("", sum) }
+          } else if (depth-- == top && kind == "result") {
+            found = 1; said = earlier answer errors; usage = ""
+            if (sum["inputTokens"] + sum["outputTokens"] + sum["cacheReadInputTokens"] + sum["cacheCreationInputTokens"] > 0)
+              usage = sprintf("\"input_tokens\":%.0f,\"output_tokens\":%.0f,\"cache_read_tokens\":%.0f,\"cache_write_tokens\":%.0f,\"cost_usd\":%s", \
+                sum["inputTokens"], sum["outputTokens"], sum["cacheReadInputTokens"], sum["cacheCreationInputTokens"], cost)
+          }
+        }
+      }
+      if (found) printf "%s", said
+      else print
+    }
+    END { if (usage != "") print usage > ENVIRON["USAGE_FILE"] }
+  '
+}
+
 # run_attempt <cli> <attempt-number>
-# Every provider follows this exact pipe. `pipefail` preserves the provider's
-# status when tee succeeds. The offset isolates this attempt for classification.
+# Every provider follows this pipe; Claude's stdout goes through claude_result
+# first. `pipefail` preserves the provider's status when the rest succeeds. The
+# offset isolates this attempt for classification.
 run_attempt() {
   local attempt_cli="$1" attempt_number="$2" last_message attempt_rc=0
   attempt_started=$(date +%s)
@@ -488,7 +549,12 @@ run_attempt() {
   build_command "$attempt_cli" "$last_message"
   { echo "# Dispatched $ROLE -> $attempt_cli (attempt $attempt_number) — $(date '+%Y-%m-%d %H:%M:%S')"; echo; } \
     | tee -a "$CAP" >/dev/null
-  ( cd "$ROOT" && "${CMD[@]}" ) 2>&1 | tee -a "$CAP" || attempt_rc=$?
+  rm -f "$CAP.usage"
+  if [[ "$attempt_cli" == claude ]]; then
+    ( cd "$ROOT" && "${CMD[@]}" | claude_result "$CAP.usage" ) 2>&1 | tee -a "$CAP" || attempt_rc=$?
+  else
+    ( cd "$ROOT" && "${CMD[@]}" ) 2>&1 | tee -a "$CAP" || attempt_rc=$?
+  fi
   if [[ -f "$last_message" ]]; then
     { echo; echo "# Provider final message"; cat "$last_message"; } | tee -a "$CAP" >/dev/null
     rm -f "$last_message"
@@ -554,10 +620,11 @@ park_classified() { # <kind> <reset>
 
 # record_telemetry <cli> <exit_code> <verified:true|false> <attempts>
 # Appends one secret-free JSONL record under notes/verification/telemetry.jsonl
-# (excluded from verification fingerprints). Never fabricates token/cost counts.
+# (excluded from verification fingerprints). Token counts and cost are the ones
+# the CLI reported (claude_result), else null — never estimated here.
 record_telemetry() {
   local t_cli="$1" t_exit="$2" t_verified="$3" t_attempts="$4"
-  local t_model t_effort t_scope t_elapsed t_bytes t_ts t_file
+  local t_model t_effort t_scope t_elapsed t_bytes t_ts t_file t_usage
   t_model="$(policy get "$ROLE" "$t_cli" model 2>/dev/null || true)"
   t_effort="$(policy get "$ROLE" "$t_cli" effort 2>/dev/null || true)"
   if [[ -n "$TASK" ]]; then t_scope="task:$TASK"
@@ -570,11 +637,13 @@ record_telemetry() {
   t_bytes=0
   [[ -f "$CAP" ]] && t_bytes="$(wc -c < "$CAP" | tr -d ' ')"
   t_ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  t_usage="$(cat "$CAP.usage" 2>/dev/null)"
+  [[ -n "$t_usage" ]] || t_usage='"input_tokens":null,"output_tokens":null,"cache_read_tokens":null,"cache_write_tokens":null,"cost_usd":null'
   t_file="$LIVE_SPEC/notes/verification/telemetry.jsonl"
   mkdir -p "$LIVE_SPEC/notes/verification" 2>/dev/null || return 0
   T_TS="$t_ts" T_ROLE="$ROLE" T_CLI="$t_cli" T_MODEL="$t_model" T_EFFORT="$t_effort" \
   T_SCOPE="$t_scope" T_ATTEMPTS="$t_attempts" T_EXIT="$t_exit" T_VERIFIED="$t_verified" \
-  T_ELAPSED="$t_elapsed" T_BYTES="$t_bytes" \
+  T_ELAPSED="$t_elapsed" T_BYTES="$t_bytes" T_USAGE="$t_usage" \
   awk '
     function jesc(s,   out, i, c, n) {
       out = ""; n = length(s)
@@ -590,11 +659,11 @@ record_telemetry() {
     BEGIN {
       for (i = 1; i < 32; i++) ctrl[sprintf("%c", i)] = sprintf("\\u%04x", i)
       ctrl["\b"] = "\\b"; ctrl["\f"] = "\\f"; ctrl["\n"] = "\\n"; ctrl["\r"] = "\\r"; ctrl["\t"] = "\\t"
-      printf "{\"ts\":\"%s\",\"role\":\"%s\",\"cli\":\"%s\",\"model\":\"%s\",\"effort\":\"%s\",\"scope\":\"%s\",\"attempts\":%d,\"exit\":%d,\"verified\":%s,\"elapsed_s\":%d,\"output_bytes\":%d,\"input_tokens\":null,\"output_tokens\":null,\"cache_read_tokens\":null,\"cache_write_tokens\":null,\"cost_usd\":null}\n", \
+      printf "{\"ts\":\"%s\",\"role\":\"%s\",\"cli\":\"%s\",\"model\":\"%s\",\"effort\":\"%s\",\"scope\":\"%s\",\"attempts\":%d,\"exit\":%d,\"verified\":%s,\"elapsed_s\":%d,\"output_bytes\":%d,%s}\n", \
         jesc(ENVIRON["T_TS"]), jesc(ENVIRON["T_ROLE"]), jesc(ENVIRON["T_CLI"]), \
         jesc(ENVIRON["T_MODEL"]), jesc(ENVIRON["T_EFFORT"]), jesc(ENVIRON["T_SCOPE"]), \
         ENVIRON["T_ATTEMPTS"] + 0, ENVIRON["T_EXIT"] + 0, ENVIRON["T_VERIFIED"], \
-        ENVIRON["T_ELAPSED"] + 0, ENVIRON["T_BYTES"] + 0
+        ENVIRON["T_ELAPSED"] + 0, ENVIRON["T_BYTES"] + 0, ENVIRON["T_USAGE"]
     }
   ' >> "$t_file" 2>/dev/null || true
 }

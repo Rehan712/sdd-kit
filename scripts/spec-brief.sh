@@ -89,6 +89,8 @@ fi
       $3 == "-"     { printf "- plugin skill `%s`: load it with the Skill tool when the session lists it\n", $2; next }
                     { printf "- skill `%s`: %s\n", $2, $3 }'
   fi
+  # shellcheck disable=SC2016  # the backticks are markdown
+  printf '\nExisting tests, `gate_checks` in `.specify/stack.yml`, and CI, lint and type configuration decide\nwhat passes. If one looks wrong, stop and report it; change it only when the task or the plan says to.\n'
   printf '\nEverything below is copied verbatim from tasks.md, spec.md and plan.md.\n'
   printf '\n## Task\n\n'
   cat "$tmp/task"

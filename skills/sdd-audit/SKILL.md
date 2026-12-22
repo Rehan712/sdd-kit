@@ -14,6 +14,7 @@ Agent harnesses accumulate structure written to patch older model limitations. A
 
 - Kit audit: `bash ~/.sdd/scripts/sdd-audit.sh --kit`
 - Project audit: `bash ~/.sdd/scripts/sdd-audit.sh <project-path>` (defaults to cwd)
+- The scanner only matches phrases it knows. On Claude Code, also load the bundled `claude-api` skill with `prompt-audit` (instruction text) and `harness-audit` (loops, limits, request settings) when the session lists it; the user can also type `/doctor prompt-audit <path>`.
 
 Read its findings and empirical signals (`harness-reports.jsonl` and `telemetry.jsonl`). If specs exist with friction reports, inspect them with `bash ~/.sdd/scripts/spec-report.sh list <spec-dir>`.
 
@@ -26,6 +27,10 @@ For each flagged line (and any non-greppable friction in `harness-reports.jsonl`
    - **Keep what only the author knows:** product context, environment facts, architecture invariants, tool contracts, and the *reasons* behind constraints.
    - **Keep load-bearing controls (never remove):** deterministic scripts (`sdd-analyze.sh`, `spec-gate.sh`, `spec-pr.sh`), structural boundaries (`scout-guard.sh`, worktree guard), security policy (`security-reviewer`), and final completion gates (`opponent`, `reality-check`).
    - **Propose removing or rewriting:** ALL-CAPS boosters without rationale (prefer `effort` in `models.yml`), reasoning scaffolds (`<scratchpad>`, `think step by step`), checkless verification rituals (`double-check your work`), standing delegation mandates on non-gate work (replace with when delegation pays vs working directly), retired model pins, and oversized skill bloat (>24 KB).
+3. **Ask what no scanner can answer:**
+   - If the model gets this rule wrong once, can it be undone? If not, a sentence is not enough: propose the script, hook, deny rule or CI check that enforces it.
+   - Does each rule that stays say why?
+   - Can an implementer edit the tests, `gate_checks`, CI, lint or type configuration that judge its work? Report it when the repository does not lock them (`CODEOWNERS` plus a required review).
 
 ### 3. Present report and proposed diff
 
@@ -34,6 +39,7 @@ Group findings by confidence (High / Medium / Low) with `file:line`, pattern, wh
 - **An audit that finds nothing should change nothing** — a clean surface is a valid outcome.
 - **Propose before editing** unless the user explicitly asked to apply fixes.
 - **Measure after changing:** compare cost, rounds, and defect escapes on real specs rather than assuming a shorter prompt is better.
+- **Retest `effort` after a model change:** levels are not equal between models. Start at the new model's default and compare `telemetry.jsonl` rows for the same kind of task.
 
 ## Done when
 

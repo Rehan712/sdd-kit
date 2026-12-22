@@ -70,10 +70,9 @@ overrides** (the phase skills' "Autopilot?" blocks point back here):
    Those two scripts are the only way a phase leaves this CLI — never a
    harness's own delegation tool: the script takes the model from the policy
    and verifies the artifacts on return. A run that can outlast the
-   harness's shell limit (Claude Code stops a background shell at 2 h, and
-   the loop usually runs longer) is launched detached, `nohup` with its exit
-   code written to a file you wait on; a killed loop resumes by being run
-   again.
+   harness's shell limit, as the loop usually does, is launched detached,
+   `nohup` with its exit code written to a file you wait on; a killed loop
+   resumes by being run again.
 6. **Every auto-decision is logged.** Autopilot is auditable, not silent:
    Decisions lines for acceptances, markers for unknowns, evidence lines and
    gate reports exactly as in normal mode. If an unattended run hits broken
@@ -172,10 +171,9 @@ deferred or stubbed. Next: `/sdd:review` — interactive from here on.
 ## Grounding
 
 1. Never write a path, ID, or verdict from memory — only from a file read or command run this session.
-2. Re-read the exact artifact lines before acting on them.
-3. Unknown → `[NEEDS CLARIFICATION: …]` + stop the chain; never guess silently — nobody is watching to catch a guess, which doubles this rule's weight.
-4. Paste real command output, never "it worked".
-5. Artifacts disagree → stop, reconcile (spec > plan > tasks), log what changed, continue only if no user input was needed.
+2. Unknown → `[NEEDS CLARIFICATION: …]` + stop the chain; never guess silently — nobody is watching to catch a guess.
+3. Paste real command output, never "it worked".
+4. Artifacts disagree → stop, reconcile (spec > plan > tasks), log what changed, continue only if no user input was needed.
 
 ## Rules
 

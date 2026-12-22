@@ -292,6 +292,17 @@ UNTYPED
   run_rc 3 "$SCRIPTS/spec-gate.sh" accept "$spec" T011c2 "$SANDBOX/untyped-return.txt"
   assert_contains "$OUT" 'task T011c2 has no *Verify kind:* field'
   assert_contains "$(cat "$spec/tasks.md")" '- [ ] **T011c2**' 'AC-015: untyped follow-up ticked'
+  # Every class is held to it: an *Agent:* line exempts a gate, never the
+  # project-review follow-up (p) that one of these used to slip through on.
+  local class
+  for class in o a s c r p; do
+    printf '%s\n' "$before" > "$spec/tasks.md"
+    printf '\n- [ ] **T009%s1** — Fix a finding\n  - *Agent:* javascript-expert\n  - *Files:* `src/parser.sh`\n' \
+      "$class" >> "$spec/tasks.md"
+    run_rc 3 "$SCRIPTS/spec-run.sh" "$spec" "T009${class}1" --cwd "$repo" --from-task --no-tick --summary
+    assert_contains "$OUT" "task T009${class}1 has no *Verify:* field" \
+      "an untyped class-$class follow-up was exempt from its binding fields"
+  done
   # The full typed binding the skill now prescribes captures and accepts.
   printf '%s\n' "$before" > "$spec/tasks.md"
   cat >> "$spec/tasks.md" <<'TYPED'

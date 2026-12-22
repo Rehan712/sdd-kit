@@ -144,7 +144,7 @@ export function getAdminDistributionRoutes(d: ServiceDomains): BehaviorRoute[] {
 Rules that keep this correct:
 - **Route order is load-bearing.** Public cacheable routes (e.g. `/api/resolve`) must be listed before the authed wildcard that would otherwise cover them; specific routes (`/api/x/*/invite`) before their wildcard (`/api/x/*`).
 - Webhook receivers that verify raw-body HMAC (Stripe, Meta) need `ALL_VIEWER_EXCEPT_HOST_HEADER` origin-request policy so signature headers survive.
-- **Every new `/api/*` path MUST be added to the behavior route table (both distributions where applicable) in the same change** — otherwise it falls through to the S3 default behavior and 403s. Make this a PR checklist item.
+- **Every new `/api/*` path must be added to the behavior route table (both distributions where applicable) in the same change** — otherwise it falls through to the S3 default behavior and 403s. Make this a PR checklist item.
 - CloudFront Functions (viewer-request) handle SPA URL rewrites, prefix strips, and 403/404 → `/404.html`.
 
 ## WebSocket (realtime only)

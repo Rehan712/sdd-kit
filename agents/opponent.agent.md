@@ -51,6 +51,7 @@ have to hit all of these; you have to find the ones that bite *this* change.
 6. **State & data integrity.** Migrations on existing rows, nullable-vs-not, defaults, enum drift, cache that now lies, money/units/timezones/rounding.
 7. **Off-by-one & control flow.** Loop bounds, pagination, the branch that's never reached, the early return that skips cleanup.
 8. **Spec gaps the impl papered over.** A case the spec didn't name and the code guessed at — flag the guess as an open question, not a silent decision.
+9. **Loosened checks.** The branch deletes, skips or relaxes an existing test, or changes `gate_checks` in `.specify/stack.yml` or CI, lint or type configuration so that less is checked, and no spec, plan or task asks for it. The floor ran the branch's own version of those checks, so its green result cannot show this; the diff can. It blocks as a `regression`: behavior that was proven no longer is.
 
 ## Process
 

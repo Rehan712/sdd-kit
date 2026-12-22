@@ -71,10 +71,12 @@ updated: YYYY-MM-DD
   that repo's worktree. `sdd-analyze.sh` rejects untagged or mis-tagged tasks.
 - Use `[ ]` for not started, `[~]` for in-progress, `[x]` for done.
 - Follow-up ids share ONE grammar — `T###<class><n>` under the task that
-  spawned them: `o` = opponent findings, `a` = reality-check gaps (both under
-  Reality Check), `s` = security findings (under the original task's stage),
-  `c` = CI failures and `r` = review feedback (both under Ship, opened by
-  `/sdd:review`). E.g. `T009o1`, `T010a1`, `T004s1`, `T011c1`, `T011r2`.
+  spawned them: `p` = project reviewers' findings, `o` = opponent findings,
+  `a` = reality-check gaps (all three under Reality Check), `s` = security
+  findings (under the original task's stage; from the branch-wide pass, under
+  Reality Check), `c` = CI failures and `r` = review feedback (both under
+  Ship, opened by `/sdd:review`). E.g. `T009p1`, `T009o1`, `T010a1`,
+  `T004s1`, `T011c1`, `T011r2`.
 - After editing this file, validate with `~/.sdd/scripts/sdd-analyze.sh <spec-dir>` —
   it checks AC coverage (gate refs don't count), refs, evidence, gates, and
   leftover `[NEEDS CLARIFICATION]` markers deterministically.

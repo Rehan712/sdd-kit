@@ -178,10 +178,9 @@ Path, task count + parallelizable count, any tasks needing user input, next:
 ## Grounding
 
 1. Never write a path, ID, or verdict from memory — only from a file read or command run this session.
-2. Re-read the exact artifact lines before acting on them.
-3. Unknown → ask or write `[NEEDS CLARIFICATION: <question>]`; never guess silently.
-4. Paste real command output, never "it worked".
-5. Artifacts disagree → stop, reconcile (spec > plan > tasks), say what changed.
+2. Unknown → ask or write `[NEEDS CLARIFICATION: <question>]`; never guess silently.
+3. Paste real command output, never "it worked".
+4. Artifacts disagree → stop, reconcile (spec > plan > tasks), say what changed.
 
 ## Rules
 

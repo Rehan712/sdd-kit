@@ -71,8 +71,11 @@ are scripted:
   record broken tooling, missing credentials, or environment defects (secret
   patterns refused; deduplicated into `notes/verification/harness-reports.jsonl`).
   Each run appends a compact secret-free row to `notes/verification/telemetry.jsonl`
-  (CLI, model, effort, scope, exit, elapsed seconds, output bytes — never
-  fabricating token counts). Both files live under `notes/verification/`, so
+  (CLI, model, effort, scope, exit, elapsed seconds, output bytes, and for a
+  Claude run its input, output, cache-read and cache-write tokens, subagents
+  included). `cost_usd` is Claude Code's own estimate, not a bill; the other
+  CLIs' token fields stay null. Compare rows before you keep a new model or
+  effort level. Both files live under `notes/verification/`, so
   they never invalidate verification fingerprints, and both feed `/sdd:retro`
   and `/sdd:audit`.
 
