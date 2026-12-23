@@ -8,7 +8,8 @@
 # needs gh before the push so an existing non-draft PR cannot receive unchecked work.
 #
 # GATE ENFORCEMENT: refuses to open the PR (exit 4) unless STATUS.md shows
-# opponent CLEARED and reality_check READY. Versioned specs also require current sealed rounds. `--force` overrides ONLY together
+# opponent CLEARED and reality_check READY. Versioned specs also require current sealed rounds.
+# A branch that switched its own checks off is refused too. `--force` overrides ONLY together
 # with `--draft` (a mid-flight draft PR; the body still shows the real
 # verdicts). A non-draft PR can never skip the gates. A later run without
 # --draft, once both gates pass, marks that draft ready for review.
@@ -147,6 +148,7 @@ fi
 
 if [[ "$FORCE" == 0 ]]; then
   vf_policy "$spec_dir" "$workdir" || exit 4
+  [[ "$VF_POLICY_MODE" != off && "$VF_POLICY_FLOOR" != off ]] || vf_off_check "$spec_dir" "$workdir" || exit 4
   if [[ "$contract" == 1 || "$VF_POLICY_MODE" == strict ]]; then
     if [[ -z "$declared_repos" && "$(git -C "$spec_dir" rev-parse --show-toplevel)" != "$workdir" ]]; then
       echo "release: spec must be verified in $workdir" >&2; exit 4

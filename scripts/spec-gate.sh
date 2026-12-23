@@ -5,6 +5,7 @@
 #   checkpoint <spec-dir> <exact-stage> — run stage checks and retained coverage.
 #   floor <spec-dir> [--gate opponent|reality-check] [--force-suite] — refresh current proof and run required checks;
 #     lists the tests and check settings the branch changed, refuses a gate_checks command it dropped.
+#     floor and round refuse checks that the branch itself switched off.
 #   accept <spec-dir> <task> <return-file> — validate proof before one atomic tick.
 #   tally <spec-dir> — report rounds, findings, locations and class recurrences.
 #   waiver <spec-dir> <gate> <round> — check an authorization before a gate needs it.

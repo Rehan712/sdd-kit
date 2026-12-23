@@ -94,7 +94,20 @@ unless a planned task for that repository or a review follow-up (`T###r<n>`) lis
 
 The list goes by the usual file names, so a test kept elsewhere shows up only in
 the diff. When there is nothing to compare with, as in a shallow clone, the floor
-says so and carries on. Switching the floor `off` switches the comparison off too.
+says so and carries on.
+
+A branch cannot switch its own checks off. `off` counts when `spec.md` or
+`.specify/stack.yml` already said so where the branch left its base (for a spec
+first committed on its own branch: in that first version), or when it comes from
+`git config` or the environment. If the branch's own edit did it, `spec-gate.sh
+floor` and `round` stop (exit 3) and `spec-pr.sh` refuses (exit 4). To switch the
+checks off while a branch is in progress, change the file on the base branch and
+merge it, or run `git config sdd.verificationFloor off`: that covers the whole
+repository, except where `spec.md` or `stack.yml` sets a floor.
+
+With no earlier version to compare with, `off` counts and a notice says so. That
+includes an umbrella spec's `spec.md`: it is in the hub, where only `floor` and
+`round` compare it, and only while the hub is on a branch of its own.
 
 The opponent retains every established blocker, stable Class, all known sites
 and searched/unexamined scope. Root cause remains a separate process label.
@@ -118,7 +131,7 @@ bash scripts/spec-gate.sh mode "$SPEC"
 | Mode | Default for | What runs |
 |---|---|---|
 | `fast` | **New specs** (`new-spec.sh`) | Git-native tree fingerprint (`ls-files --stage` + `diff-files` + untracked + O(N+D) awk filter + single batched `git hash-object --stdin-paths` + active spec semantic docs + declared `verification_inputs` / `verification_environment`, ~50ms). `spec-gate.sh round "$SPEC" "$GATE" --ensure-floor` (or `spec-gate.sh floor "$SPEC" --gate "$GATE"` + `round`) runs `sdd-analyze` (including FM/INV planning validation when tables exist), `spec-ac-coverage`, lightweight `spec-evidence`, and `gate_checks` once per unique tree state — **never** re-running every historical task's `*Verify:*`. Cache reuse is on by default (Reality-Check after an Opponent `CLEARED` reuses the floor in <0.1s) and each floor publishes a compact `FLOOR-*/summary.txt` receipt so gates cite passing output without re-running tests. Under `verification_floor: first-and-rc` (default in `fast`), Opponent round 2+ defers full `gate_checks` to Reality-Check. Stage checkpoints default to `off`. Workers use `spec-run.sh --from-task --no-tick --summary --return` (emits a verified `Verification-Return: fast` receipt, zero snapshots) + `spec-gate.sh accept` (~20ms, mutex-locked for parallel `[P]` safety); single-task CLI runs can also tick directly via `spec-run.sh --from-task --summary`. Reality-Check `READY` checks every `AC-###` in `spec.md`, and `spec-pr.sh` verifies sealed `CLEARED` + `READY` rounds and a current full-suite floor against `HEAD`. |
-| `off` | Opt-out (`--verification off`) | Lightweight classic workflow: `spec-run.sh --from-task --summary` ticks directly; `spec-gate.sh floor` and `spec-gate.sh checkpoint` skip immediately; `spec-gate.sh round` enforces `round_cap` without requiring a floor; `spec-pr.sh` checks `CLEARED` + `READY` in `STATUS.md`. |
+| `off` | Opt-out (`--verification off`), chosen outside the spec's branch | Lightweight classic workflow: `spec-run.sh --from-task --summary` ticks directly; `spec-gate.sh floor` and `spec-gate.sh checkpoint` skip immediately; `spec-gate.sh round` enforces `round_cap` without requiring a floor; `spec-pr.sh` checks `CLEARED` + `READY` in `STATUS.md`. |
 | `strict` | Existing `verification_contract: 1` specs | Full cryptographic `vf_snapshot`, per-task `Verification-Return` + `spec-gate.sh accept`, strict stage checkpoints, canonical report grammar, and `vf_release_check`. |
 
 Configure per-project in `.specify/stack.yml` (all keys optional):
