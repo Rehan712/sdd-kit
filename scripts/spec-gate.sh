@@ -3,7 +3,8 @@
 # Usage: spec-gate.sh <floor|checkpoint|round|tally|accept|waiver|mode> <spec-dir> [arguments]
 #   round <spec-dir> <opponent|reality-check> [--ensure-floor [--force-suite]|--floor id|--complete file|--reconcile file]
 #   checkpoint <spec-dir> <exact-stage> — run stage checks and retained coverage.
-#   floor <spec-dir> [--gate opponent|reality-check] [--force-suite] — refresh current proof and run required checks.
+#   floor <spec-dir> [--gate opponent|reality-check] [--force-suite] — refresh current proof and run required checks;
+#     lists the tests and check settings the branch changed, refuses a gate_checks command it dropped.
 #   accept <spec-dir> <task> <return-file> — validate proof before one atomic tick.
 #   tally <spec-dir> — report rounds, findings, locations and class recurrences.
 #   waiver <spec-dir> <gate> <round> — check an authorization before a gate needs it.

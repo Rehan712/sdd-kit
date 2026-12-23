@@ -3595,6 +3595,124 @@ vf_gate_roots() {
     done
   fi
 }
+
+# What decides whether a floor passes: the tests, and the usual gate, CI, build,
+# lint, type and test-runner settings.
+# shortcut: fixed lists of names, extend them when a stack keeps its checks elsewhere.
+VF_TEST_PATHS=(
+  ':(icase,glob)**/'{test,tests,spec,specs,e2e,__tests__,__snapshots__}'/**'
+  ':(icase,glob)**/'{'*[._-]test.*','*[._-]tests.*','*[._-]spec.*','test[._-]*','tests.*'}
+  ':(glob)**/*'{Test,Tests,Spec}'.*'
+  ':(exclude).specify/specs'
+)
+VF_CHECK_PATHS=(
+  .specify/stack.yml .github/workflows .github/actions .gitlab-ci.yml .circleci .husky
+  ':(icase,glob)**/'{package.json,turbo.json,bunfig.toml,pyproject.toml,setup.cfg,tox.ini,cargo.toml,makefile,justfile}
+  ':(icase,glob)**/'{'*tsconfig*.json','*eslint*','*oxlint*','biome.json*','*ruff.toml','*mypy.ini',pyrightconfig.json,.flake8}
+  ':(icase,glob)**/'{'*clippy.toml','.golangci.*',.rubocop.yml,.shellcheckrc,.pre-commit-config.yaml,codeowners}
+  ':(icase,glob)**/'{'jest.config.*','vitest.*','vite.config.*','playwright.config.*','cypress.config.*','.mocharc.*',pytest.ini,conftest.py,.coveragerc}
+)
+
+# _vf_gate_commands <stack.yml> <new-output-dir> — its gate_checks, one per line.
+_vf_gate_commands() {
+  local kind command
+  vf_config "$1" "" "$2" || return 3
+  while IFS= read -r -d '' kind && IFS= read -r -d '' _ && IFS= read -r -d '' command; do
+    [[ "$kind" != gate_checks ]] || printf '%s\n' "$command"
+  done < "$2/commands.nul"
+}
+
+# vf_changed_checks <spec> <roots.nul> <out> — what each branch did to its own
+# checks since it left its base: the existing tests it changed, and the check
+# settings it changed or added. The floor runs the branch's own copies, so a
+# loosened one still passes: <out> is for the opponent to judge. A gate_checks
+# command the branch dropped is a gap, unless a planned task of that repository or
+# a review follow-up (T###r<n>) lists .specify/stack.yml under *Files:*;
+# follow-ups the implementer writes for itself do not count.
+vf_changed_checks() (
+  # Not `tmp`: that is the caller's folder, and bash 3.2 can run an EXIT trap
+  # after this function's locals are gone.
+  local spec="$1" roots="$2" out="$3" work asked repo branch base ref refs mb now was tip command id by word paths list settings excused show=0 rc=0
+  local stat=(diff --no-color -M --compact-summary '--stat=200,150')
+  work="$(mktemp -d "${TMPDIR:-/tmp}/vf-checks.XXXXXX")" || return 3
+  trap 'rm -rf "$work"' EXIT
+  vf_git_local_unset || return 3
+  # Any of these would change how the pathspecs below are read.
+  unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+  asked="$(awk "$_VF_AWK_TEXT"'
+    vf_quoted($0) { next }
+    /^- \[[ xX~]\] \*\*T[0-9][0-9][0-9][a-z0-9]*\*\*/ { match($0, /T[0-9][0-9][0-9][a-z0-9]*/); id=substr($0,RSTART,RLENGTH) }
+    /\*Files:\*.*\.specify\/stack\.yml/ && id ~ /^T[0-9][0-9][0-9](r[0-9]+)?$/ { print id }
+  ' "$spec/tasks.md")" || return 3
+  : > "$out" || return 3
+  while IFS= read -r -d '' repo; do
+    branch="$(git -C "$repo" symbolic-ref --quiet --short HEAD)"
+    # sddBase: the base spec-worktree.sh --base cut this branch from.
+    for base in "$(git -C "$repo" config --get "branch.$branch.sddBase")" "$(repo_base "$repo")"; do
+      refs=()
+      for ref in "refs/heads/$base" "refs/remotes/origin/$base"; do
+        ! git -C "$repo" show-ref --verify --quiet "$ref" || refs+=("$ref")
+      done
+      (( ${#refs[@]} == 0 )) || break
+    done
+    # Given both refs, merge-base answers for the newer one: a stale local base
+    # would report what other branches merged.
+    if [[ "$branch" == "$base" || ${#refs[@]} == 0 ]] || ! mb="$(git -C "$repo" merge-base HEAD "${refs[@]}")"; then
+      show=1; printf '%s: not compared, it has no branch point from %s\n' "$repo" "$base" >> "$out"
+      continue
+    fi
+
+    now="$(_vf_gate_commands "$repo/.specify/stack.yml" "$(mktemp -d "$work/c.XXXXXX")/c")" || return 3
+    if ! git -C "$repo" show "$mb:.specify/stack.yml" > "$work/base.yml" 2>/dev/null ||
+       ! was="$(_vf_gate_commands "$work/base.yml" "$(mktemp -d "$work/c.XXXXXX")/c" 2>/dev/null)"; then
+      was=''
+      [[ ! -f "$repo/.specify/stack.yml" ]] ||
+        { show=1; printf '%s: gate_checks not compared, %s has no readable .specify/stack.yml\n' "$repo" "$base" >> "$out"; }
+    fi
+    excused=''
+    while IFS= read -r command; do
+      [[ -n "$command" && $'\n'"$now"$'\n' != *$'\n'"$command"$'\n'* ]] || continue
+      # Not this branch's doing when the base has dropped it since. A base ref
+      # without the branch point is a stale copy and says nothing.
+      for ref in "${refs[@]}"; do
+        if git -C "$repo" merge-base --is-ancestor "$mb" "$ref" &&
+           git -C "$repo" show "$ref:.specify/stack.yml" > "$work/tip.yml" 2>/dev/null &&
+           tip="$(_vf_gate_commands "$work/tip.yml" "$(mktemp -d "$work/c.XXXXXX")/c" 2>/dev/null)" &&
+           [[ $'\n'"$tip"$'\n' != *$'\n'"$command"$'\n'* ]]; then continue 2; fi
+      done
+      by=''
+      for id in $asked; do
+        [[ "$(vf_gate_task_repo "$spec" "$id" "$roots")" != "$repo" ]] || { by="$id"; break; }
+      done
+      if [[ -n "$by" ]]; then excused+=$'\n'" gate_checks no longer runs: $command ($by lists .specify/stack.yml)"
+      else echo "floor gap: the branch in $repo dropped a gate_checks command that $base has: $command" >&2; rc=3; fi
+    done <<< "$was"
+
+    # A script that a gate command runs is a check too.
+    paths=("${VF_TEST_PATHS[@]}")
+    for word in ${was//[^[:alnum:]_.\/+@-]/ }; do
+      [[ "$word" == *..* || ! -f "$repo/$word" ]] || paths+=(":(literal)$word")
+    done
+    if ! list="$(git -C "$repo" "${stat[@]}" --diff-filter=a "$mb" -- "${paths[@]}")" ||
+       ! settings="$(git -C "$repo" "${stat[@]}" "$mb" -- "${VF_CHECK_PATHS[@]}" &&
+         git -C "$repo" ls-files --others --exclude-standard -- "${VF_CHECK_PATHS[@]}" | sed 's/.*/ & (new, not committed)/')"; then
+      list=" not compared, git could not read the changes" settings=''
+    fi
+    [[ -z "$list" || -z "$settings" ]] || list+=$'\n'
+    list+="$settings$excused"
+    [[ -z "$list" ]] || show=1
+    printf '%s since %s (%s):\n%s\n' "$repo" "$base" "${mb:0:12}" "${list:- existing tests and check settings unchanged}" >> "$out"
+  done < "$roots"
+  if (( rc )); then
+    echo 'Put it back in .specify/stack.yml. Only a planned task or a review follow-up (T###r<n>) that lists that file under *Files:* may drop one; ask the user before adding it there.' >&2
+    return 3
+  fi
+  if (( show )); then
+    echo 'floor notice: changed tests and check settings, for the opponent to judge (full list: changed-checks.txt in the floor folder)' >&2
+    sed 20q "$out" >&2
+  fi
+)
+
 vf_gate_snapshot() ( # spec roots combined-output [per-root digest catalog]
   local spec="$1" roots="$2" out="$3" catalog="${4:-}" repo tmp digest
   tmp="$(mktemp "${TMPDIR:-/tmp}/vf-gate-inputs.XXXXXX")" || return 3
@@ -3699,6 +3817,7 @@ vf_gate_floor() {
   records="$tmp/commands.nul"; : > "$records"
   VF_GATE_FRESH="$tmp/fresh"; : > "$VF_GATE_FRESH"
   vf_gate_roots "$spec" "$tmp/roots.nul" || return 3
+  vf_changed_checks "$spec" "$tmp/roots.nul" "$tmp/changed-checks.txt" || return 3
   vf_binding_snapshot "$spec" "$tmp/bindings.nul" || return 3
   source="$(vf_gate_snapshot "$spec" "$tmp/roots.nul" "$tmp/inputs.nul" "$tmp/repo-digests")" || return 3
   start="$(date -u +%Y-%m-%dT%H:%M:%SZ)"

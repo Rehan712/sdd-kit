@@ -34,6 +34,7 @@ and round control of the pre-ship gate.
 - The spec dir path — read `spec.md` (what was promised — REQ-### and AC-###), `plan.md` (what was designed), and `tasks.md` (what was claimed done) yourself; the dossier carries paths, not pasted contents. The per-task `*Evidence:*` lines are **claims, and claims are attack surface**: use the current script floor and reuse only its validated checks. Missing or invalid proof is a floor/reality-check gap; investigate behavioral consequences independently.
 - The worktree path, the spec branch and the exact diff command (`git -C <worktree> diff <base>...HEAD`) — or the list of touched files + the project root to read them. Read the code in that worktree, not in whatever checkout your shell starts in.
 - The project root absolute path; the project + hub constitutions.
+- `changed-checks.txt` in the current floor's folder (`notes/verification/floors/<id>/`; `notes/verification/floor-latest` holds the id) — the existing tests and check settings this branch changed. The floor ran the branch's own copies, so its green result cannot show a loosened one: judge each against what the spec, plan and tasks ask for. It goes by the usual file names; look for others in the diff, and for all of them when the file is missing or says "not compared".
 - `notes/opponent.md` from a prior round, if this is a re-run.
 
 If the diff/code is not reachable, return **BLOCKED** with the specific missing piece.

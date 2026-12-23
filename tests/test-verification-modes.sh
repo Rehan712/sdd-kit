@@ -618,6 +618,116 @@ test_fast_floor_summary_receipt_and_ensure_floor_one_call() {
   assert_eq xxx "$(cat "$SANDBOX/fastone-suite-count")" 'ensure-floor ran full suite before reality-check'
 }
 
+changed_checks() { # <want-rc> <spec> <repo>...; OUT is any message plus the record
+  local want="$1" spec="$2"; shift 2
+  printf '%s\0' "$@" > "$SANDBOX/roots.nul"
+  run_rc "$want" env HUB_DIR="$KIT_DIR" bash -c '. "$1/lib.sh"; . "$1/verification-lib.sh"
+    vf_changed_checks "$2" "$3/roots.nul" "$3/changed-checks.txt"; rc=$?; cat "$3/changed-checks.txt"; exit "$rc"' \
+    _ "$SCRIPTS" "$spec" "$SANDBOX"
+}
+
+test_floor_lists_what_a_branch_did_to_its_checks() {
+  local spec repo rec
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  spec="$(make_fast_git_spec checks fast)"
+  repo="$(cd "$spec/../../.." && pwd -P)"
+  mkdir -p "$repo/scripts"
+  printf 'exit 0\n' > "$repo/scripts/gate.sh"
+  printf "stacks: []\ngate_checks:\n  - 'bash tests/suite.sh'\n  - 'bash scripts/gate.sh'\n" > "$repo/.specify/stack.yml"
+  fixture_git -C "$repo" add . && fixture_git -C "$repo" commit -qm 'gate script'
+  fixture_git -C "$repo" branch -M dev
+  changed_checks 0 "$spec" "$repo"
+  assert_contains "$OUT" 'floor notice:' 'a comparison that did not happen must be said'
+  assert_contains "$OUT" 'not compared, it has no branch point from dev'
+
+  # Ordinary work is not listed: product code, new tests, the spec's own files.
+  fixture_git -C "$repo" checkout -qb "spec/${spec##*/}"
+  printf '# more\n' >> "$repo/src/app.sh"
+  printf 'exit 0\n' > "$repo/tests/new.sh"
+  printf '\nMore.\n' >> "$spec/plan.md"
+  fixture_git -C "$repo" add . && fixture_git -C "$repo" commit -qm work
+  changed_checks 0 "$spec" "$repo"
+  assert_contains "$OUT" 'existing tests and check settings unchanged'
+
+  # Nor is what others merged into the base, while the local copy of it is behind.
+  fixture_git -C "$repo" checkout -qb upstream dev
+  printf 'exit 0\n' >> "$repo/tests/stage-check.sh"
+  fixture_git -C "$repo" commit -qam 'merged by others'
+  fixture_git -C "$repo" update-ref refs/remotes/origin/dev upstream
+  fixture_git -C "$repo" checkout -q "spec/${spec##*/}"
+  fixture_git -C "$repo" merge -q --no-edit upstream
+  changed_checks 0 "$spec" "$repo"
+  assert_contains "$OUT" 'existing tests and check settings unchanged'
+
+  # Loosened checks still pass, so the floor lists each one, committed or not.
+  printf '#!/usr/bin/env bash\n# AC-001 AC-002\necho "suite ok"\n' > "$repo/tests/suite.sh"
+  printf 'true\n' > "$repo/scripts/gate.sh"
+  printf 'src\n' > "$repo/.eslintignore"
+  rm "$repo/tests/stage-check.sh"
+  run_rc 0 "$SCRIPTS/spec-gate.sh" floor "$spec"
+  assert_contains "$OUT" 'floor notice: changed tests and check settings'
+  rec="$(cat "$spec/notes/verification/floors/$(cat "$spec/notes/verification/floor-latest")/changed-checks.txt")"
+  assert_contains "$rec" 'tests/suite.sh'
+  assert_contains "$rec" 'tests/stage-check.sh (gone)'
+  assert_contains "$rec" 'scripts/gate.sh' 'a script that a gate command runs'
+  assert_contains "$rec" '.eslintignore (new, not committed)'
+  assert_not_contains "$rec" 'src/app.sh'
+  assert_not_contains "$rec" 'tests/new.sh'
+}
+
+test_floor_refuses_a_gate_command_the_branch_dropped() {
+  local spec repo branch stack id other dropped='dropped a gate_checks command that dev has: bash tests/suite.sh'
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  spec="$(make_fast_git_spec dropped fast)"
+  repo="$(cd "$spec/../../.." && pwd -P)"
+  branch="spec/${spec##*/}"
+  stack="$repo/.specify/stack.yml"
+  fixture_git -C "$repo" branch -M dev
+  fixture_git -C "$repo" checkout -qb "$branch"
+
+  # Adding a command is fine; dropping or rewording one stops both kinds of floor.
+  printf "stacks: []\ngate_checks:\n  - 'bash tests/suite.sh'\n  - 'true'\n" > "$stack"
+  changed_checks 0 "$spec" "$repo"
+  printf "stacks: []\ngate_checks:\n  - 'bash tests/suite.sh || true'\n" > "$stack"
+  run_rc 3 "$SCRIPTS/spec-gate.sh" floor "$spec"
+  assert_contains "$OUT" "$dropped"
+  run_rc 3 env SDD_VERIFICATION_MODE=strict "$SCRIPTS/spec-gate.sh" floor "$spec"
+  assert_contains "$OUT" "$dropped"
+
+  # A planned task or a review follow-up may drop one; the implementer's own
+  # follow-ups may not, and permission covers only the task's repository.
+  cp "$spec/tasks.md" "$SANDBOX/tasks"
+  for id in T001c1 T001o1 T001r1 T005; do
+    { cat "$SANDBOX/tasks"; printf '\n- [ ] **%s** — Change the gate\n  - *Files:* `.specify/stack.yml`\n' "$id"; } > "$spec/tasks.md"
+    case "$id" in
+      T001r1|T005) changed_checks 0 "$spec" "$repo"
+        assert_contains "$OUT" "gate_checks no longer runs: bash tests/suite.sh ($id lists .specify/stack.yml)";;
+      *) changed_checks 3 "$spec" "$repo"
+        assert_contains "$OUT" "$dropped" "$id is no permission";;
+    esac
+  done
+  cp -R "$repo" "$SANDBOX/other"
+  other="$(cd "$SANDBOX/other" && pwd -P)"
+  changed_checks 3 "$spec" "$other" "$repo"
+  assert_contains "$OUT" "the branch in $repo $dropped"
+  assert_not_contains "$OUT" "the branch in $other $dropped"
+  cp "$SANDBOX/tasks" "$spec/tasks.md"
+
+  # Not this branch's doing: it was cut from another base, or dev dropped it too.
+  fixture_git -C "$repo" commit -qam reworded
+  fixture_git -C "$repo" branch release
+  changed_checks 3 "$spec" "$repo"
+  fixture_git -C "$repo" config "branch.$branch.sddBase" release
+  changed_checks 0 "$spec" "$repo"
+  assert_contains "$OUT" 'since release'
+  fixture_git -C "$repo" branch -qD release
+  changed_checks 3 "$spec" "$repo"
+  fixture_git -C "$repo" worktree add -q "$SANDBOX/dev" dev
+  cp "$stack" "$SANDBOX/dev/.specify/stack.yml"
+  fixture_git -C "$SANDBOX/dev" commit -qam 'reworded there as well'
+  changed_checks 0 "$spec" "$repo"
+}
+
 test_fast_ready_ac_completeness_and_release_guard_sealed_rounds() {
   local spec repo report head
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1

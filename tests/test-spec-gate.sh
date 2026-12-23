@@ -720,6 +720,7 @@ test_floor() {
   assert_eq x "$(cat "$SANDBOX/suite-count")"
   assert_eq x "$(cat "$SANDBOX/static-count")"
   assert_contains "$(cat "$spec/notes/evidence.md")" '## GATE-FLOOR'
+  assert_contains "$(cat "${records%/*}/changed-checks.txt")" 'not compared' 'the strict floor keeps the comparison'
   # Commands without explicit local opt-in still rerun.
   run_rc 0 bash "$gate" floor "$spec"
   assert_eq xx "$(cat "$SANDBOX/suite-count")"
