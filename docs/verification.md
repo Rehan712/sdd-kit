@@ -82,6 +82,20 @@ command. Only exact local checks explicitly opted into reuse may reuse complete
 unchanged inputs; unknown/external/time-dependent checks execute again. Stale
 proof refreshes verification while preserving historical completion.
 
+A floor runs the branch's own copies of the checks, so a loosened one still
+passes. `fast` and `strict` floors therefore first compare the branch with the
+commit where it left its base: the one given to `spec-worktree.sh --base`, else
+`base_branch:`, else the default. `changed-checks.txt` in the floor's folder lists
+what the opponent should judge: the existing tests and gate scripts the branch
+changed, and the check settings it changed or added. A `gate_checks` command that
+the branch dropped or reworded and the base still has stops the floor (exit 3),
+unless a planned task for that repository or a review follow-up (`T###r<n>`) lists
+`.specify/stack.yml` under *Files:*.
+
+The list goes by the usual file names, so a test kept elsewhere shows up only in
+the diff. When there is nothing to compare with, as in a shallow clone, the floor
+says so and carries on. Switching the floor `off` switches the comparison off too.
+
 The opponent retains every established blocker, stable Class, all known sites
 and searched/unexamined scope. Root cause remains a separate process label.
 Reality-check includes every AC and carries only validated unchanged prior PASS

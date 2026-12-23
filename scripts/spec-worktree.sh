@@ -27,7 +27,7 @@
 # Usage:
 #   spec-worktree.sh <spec-dir>                 # e.g. .../.specify/specs/004-foo
 #   spec-worktree.sh --project <repo> 004-foo   # by slug, repo explicit
-#   spec-worktree.sh --base <ref> <spec-dir>    # override base branch (default dev, else the default branch)
+#   spec-worktree.sh --base <ref> <spec-dir>    # override base branch (default dev, else the default branch); the gate compares with it
 #   spec-worktree.sh --repo <name> <spec-dir>   # umbrella: one declared repo
 #   spec-worktree.sh --all-repos <spec-dir>     # umbrella: every declared repo
 #   spec-worktree.sh --remove [--delete-branch] <spec-dir>   # post-merge teardown
@@ -83,29 +83,14 @@ fi
 declared_repos=""
 [[ -n "$spec_dir" ]] && declared_repos="$(spec_declared_repos "$spec_dir")"
 
-# Resolve base branch for a given repo: flag > its stack.yml `base_branch:` > default_base.
-read_base() { yml_get "$1/.specify/stack.yml" base_branch; }
-resolve_base() {  # <repo> — echoes the base ref name
-  local repo="$1" base="$BASE" common main_root
-  if [[ -z "$base" ]]; then
-    base="$(read_base "$repo")"
-    if [[ -z "$base" ]]; then
-      common="$(git -C "$repo" rev-parse --git-common-dir 2>/dev/null || true)"
-      [[ -n "$common" && "$common" != /* ]] && common="$repo/$common"
-      main_root="$(dirname "$common")"
-      [[ -d "$main_root" && "$main_root" != "$repo" ]] && base="$(read_base "$main_root")"
-    fi
-    [[ -n "$base" ]] || base="$(default_base "$repo")"
-  fi
-  echo "$base"
-}
-
 # cut_one <repo-path> — create/reuse branch spec/$slug + worktree; echoes wt path.
 cut_one() {
   local repo="$1" base branch wt existing base_ref behind
-  base="$(resolve_base "$repo")"
+  base="${BASE:-$(repo_base "$repo")}"
   branch="spec/$slug"
   wt="$(dirname "$repo")/$(basename "$repo").worktrees/$slug"
+  # The gate compares the branch with the base it was cut from.
+  [[ -z "$BASE" ]] || git -C "$repo" config "branch.$branch.sddBase" "$BASE" || return 1
 
   # Reuse an existing worktree for this branch if there is one.
   # (substr, not $2 — a worktree path may contain spaces.)

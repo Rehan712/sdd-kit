@@ -168,6 +168,19 @@ test_default_base_prefers_dev_then_the_default_branch() {
   assert_eq dev "$(default_base "$r")" 'dev wins when the repo has it'
 }
 
+test_repo_base_reads_the_checkout_then_the_main_one_then_the_default() {
+  local r="$SANDBOX/repo" wt="$SANDBOX/wt"
+  fixture_git init -q -b dev "$r"
+  fixture_git -C "$r" commit --allow-empty -qm fixture
+  fixture_git -C "$r" worktree add -q -b spec/001-foo "$wt"
+  assert_eq dev "$(repo_base "$wt")" 'no stack.yml: the default'
+  mkdir -p "$r/.specify" "$wt/.specify"
+  echo 'base_branch: trunk' > "$r/.specify/stack.yml"
+  assert_eq trunk "$(repo_base "$wt")" 'a worktree without one reads the main checkout'
+  echo 'base_branch: release' > "$wt/.specify/stack.yml"
+  assert_eq release "$(repo_base "$wt")" "the worktree's own wins"
+}
+
 test_worktree_cut_on_a_repo_without_dev() {
   local r="$SANDBOX/repo"
   fixture_git init -q -b main "$r"
@@ -178,6 +191,10 @@ test_worktree_cut_on_a_repo_without_dev() {
   run_rc 0 bash "$SCRIPTS/spec-worktree.sh" "$r/.specify/specs/001-foo"
   assert_contains "$OUT" 'creating spec/001-foo from main'
   assert_eq spec/001-foo "$(git -C "$SANDBOX/repo.worktrees/001-foo" rev-parse --abbrev-ref HEAD 2>&1)" 'worktree branch'
+  assert_eq '' "$(git -C "$r" config branch.spec/001-foo.sddBase)" 'the default base is not recorded'
+  fixture_git -C "$r" branch release
+  run_rc 0 bash "$SCRIPTS/spec-worktree.sh" --base release "$r/.specify/specs/001-foo"
+  assert_eq release "$(git -C "$r" config branch.spec/001-foo.sddBase)" 'the gate compares with the --base given'
 }
 
 t_run_all

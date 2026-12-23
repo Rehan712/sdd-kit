@@ -86,20 +86,7 @@ else
   repo="$(git -C "$spec_dir" rev-parse --show-toplevel)"
 fi
 
-# Resolve base branch: flag > project stack.yml `base_branch:` > default_base (dev, else the default branch).
-# Check the checkout itself first, then the main repo (a worktree checkout may
-# predate stack.yml being committed).
-read_base() { yml_get "$1/.specify/stack.yml" base_branch; }
-if [[ -z "$BASE" ]]; then
-  BASE="$(read_base "$repo")"
-  if [[ -z "$BASE" ]]; then
-    common="$(git -C "$repo" rev-parse --git-common-dir 2>/dev/null || true)"
-    [[ -n "$common" && "$common" != /* ]] && common="$repo/$common"
-    main_root="$(dirname "$common")"
-    [[ -d "$main_root" && "$main_root" != "$repo" ]] && BASE="$(read_base "$main_root")"
-  fi
-  [[ -n "$BASE" ]] || BASE="$(default_base "$repo")"
-fi
+[[ -n "$BASE" ]] || BASE="$(repo_base "$repo")"
 
 # Locate the branch via Git even when STATUS points at an old checkout.
 workdir="$(git -C "$repo" worktree list --porcelain | awk -v branch="refs/heads/$branch" '

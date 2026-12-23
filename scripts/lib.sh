@@ -211,6 +211,22 @@ default_base() {
   echo dev
 }
 
+# repo_base <repo> — the base branch when no --base names one: `base_branch:` in
+# the checkout's stack.yml, else in the main checkout's (a worktree may predate
+# the commit that added it), else default_base.
+repo_base() {
+  local repo="$1" base common main_root
+  base="$(yml_get "$repo/.specify/stack.yml" base_branch)"
+  if [[ -z "$base" ]]; then
+    common="$(git -C "$repo" rev-parse --git-common-dir 2>/dev/null || true)"
+    [[ -n "$common" && "$common" != /* ]] && common="$repo/$common"
+    main_root="$(dirname "$common")"
+    [[ -d "$main_root" && "$main_root" != "$repo" ]] && base="$(yml_get "$main_root/.specify/stack.yml" base_branch)"
+  fi
+  [[ -n "$base" ]] || base="$(default_base "$repo")"
+  echo "$base"
+}
+
 # list_has <space-separated-list> <item> — exact-token membership. `grep -w`
 # is not this: it treats '-' as a word boundary, so 'alpha' matched a declared
 # 'alpha-api' and an undeclared repo passed as a declared one.

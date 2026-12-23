@@ -539,6 +539,7 @@ vf_fast_floor() { # <spec> <gate-or-empty> <force-suite:0|1>
   : > "$tmp/created-cache"
   : > "$tmp/bindings.nul"
   vf_gate_roots "$spec" "$tmp/roots.nul" || return 3
+  vf_changed_checks "$spec" "$tmp/roots.nul" "$tmp/changed-checks.txt" || return 3
   source="$(vf_fast_gate_fingerprint "$spec" "$tmp/roots.nul" "$tmp/inputs.nul" "$tmp/repo-digests")" || return 3
   start="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   # In first-and-rc policy, opponent round 2+ skips the heavy gate_checks suite
