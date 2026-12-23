@@ -206,7 +206,7 @@ The user (or `/sdd:implement`) decides what to do next. Per-task commits on the 
 - **Only deterministic accept may tick a new-contract implementation task.** Pasted output alone is not proof.
 - **Never expand scope.** If you notice a sibling change is needed, open a new task; don't bundle it into someone else's task.
 - **Never batch what the graph did not.** `spec-graph.sh next` already keeps file-colliding `[P]` tasks apart; a batch is its rows, nothing more.
-- **Stop on the first failure.** Don't accumulate broken state across batches.
+- **Stop when a task fails its one retry** (§6). Don't accumulate broken state across batches.
 - **Brief for the tier below you.** A dispatch is complete by reference, not by retyping: the brief file `spec-brief.sh` wrote carries the task, the plan's anchors and seams and the *Verify:* command verbatim. Don't re-teach the craft — the persona has it — but hand over every decision the plan already made (name the plan heading when the brief lacks it); a dispatched agent that has to re-derive or guess one is a briefing failure, and on a cheaper tier it will guess wrong.
 
 ## Output style

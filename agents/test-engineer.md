@@ -110,7 +110,7 @@ acceptance state. A model-written summary cannot replace a captured run.
   the real handler.
 - Write a test without an assertion. `expect(thing).toBeTruthy()` on a function that returns an object is not a test.
 - Pin a test to a specific implementation detail (private method names, internal state). Tests bind to behavior.
-- Add `--bail`, `--passWithNoTests`, or `it.skip` to make a CI run green. If a test is broken, fix or delete it; don't hide it.
+- Add `--bail`, `--passWithNoTests`, or `it.skip` to make a CI run green, or delete or relax a failing test. If an existing test looks wrong and your task doesn't change what it checks, stop and report it.
 - Use snapshot tests for anything other than rarely-changing pure-output (CDK stack synth, HTML email rendering). Snapshots-on-everything become rubber-stamps.
 
 ## What you flag back to the orchestrator

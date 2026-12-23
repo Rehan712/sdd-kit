@@ -3,7 +3,7 @@
 **Date:** <YYYY-MM-DD>
 **Shipped:** <PR URL / deploy date>
 **Rounds:** opponent <n>, reality-check <n>
-**Tasks:** <n> planned → <n> final (<n> gate follow-ups, <n> security follow-ups, <n> CI/review follow-ups)
+**Tasks:** <n> planned → <n> final (<n> gate follow-ups, <n> security follow-ups, <n> project-review follow-ups, <n> CI/review follow-ups)
 
 ## What the gates caught (defect classes)
 
@@ -55,14 +55,13 @@ annotated copy establishes the mapping; never rewrite shipped raw reports.
 
 | Measurement | Before / baseline | After / observed | Source / limitation |
 |---|---|---|---|
-| Actual usage / credits (same unit) | unknown | unknown | User's usage view before/after; no token estimate substituted |
-| Opponent / reality-check rounds | 5 / 1 for spec 002 | measured | 002 has six wrong-result findings; class mapping unclassified |
+| Actual usage / credits (same unit) | unknown | unknown | User's usage view before/after, or the token counts in `telemetry.jsonl` for dispatched Claude runs; no estimate substituted |
+| Opponent / reality-check rounds | measured or unknown | measured | `spec-gate.sh tally` |
 | Check executions / cache hits | unknown | measured | Sealed floor/checkpoint command records |
 | Full log bytes / returned summary bytes | unknown | measured | Measured command output bytes from verification records |
 | Blocking defects / raw sites / reopened findings | measured or unknown | measured | Canonical reports with IDs |
 
-Two rounds and 30% savings are hypotheses, not claimed outcomes. Unknown
-baselines stay unknown; report incomparable/missing usage observations explicitly.
+Unknown baselines stay unknown; report incomparable/missing usage observations explicitly.
 Do not change model policy or lower gate severity to meet a measurement target.
 
 **14-day defect observation owner:** <named person, not an agent>.

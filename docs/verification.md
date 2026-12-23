@@ -1,6 +1,9 @@
 # Versioned verification workflow
 
-New specs opt in with `verification_contract: 1`. The
+New specs run in `fast` mode. For `strict`, create the spec with `new-spec.sh
+--verification strict`, or replace the `verification_mode:` line of an existing
+one with `verification_contract: 1` (see
+[the modes](#configurable-verification-modes)). The
 [verification contract](https://github.com/Rehan712/sdd-kit/blob/main/templates/verification-contract.md) defines typed tests,
 shared FM/INV rows, command configuration, structured returns and report grammar.
 Legacy captures remain readable; current gates still require proof freshness.
@@ -160,3 +163,18 @@ command via `SDD_VERIFICATION_MODE`, `SDD_VERIFICATION_FLOOR`,
 run/reuse the floor and reserve the round in one command, and `--force-suite`
 to `spec-gate.sh floor` (or `round --ensure-floor --force-suite`) to run
 `gate_checks` even when `first-and-rc` would defer them.
+
+## Protect the checks
+
+The floor runs the tests and `gate_checks` of the spec's own branch, so an
+agent that can edit them can make them pass. Implementers are told not
+to delete, skip or relax existing tests and check configuration unless the task
+asks for it, and the opponent looks for loosened ones. Only your repository host can
+enforce it: list the test folders, `.specify/stack.yml`, the CI configuration and
+`CODEOWNERS` itself in `CODEOWNERS`, and require a code-owner review before merge.
+
+GitHub doesn't let authors approve their own pull requests. If you work alone,
+put the rule in a ruleset with the repository admin role on its bypass list, set
+to "For pull requests only", and merge on the pull request page yourself. An
+agent signed in as you has the same bypass; `/sdd:review` tells it never to use
+`--admin`.
