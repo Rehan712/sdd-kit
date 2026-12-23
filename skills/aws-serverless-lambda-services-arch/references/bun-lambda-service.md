@@ -66,7 +66,7 @@ export const handler = handle(getApp());
 
 Route mount order is deliberate: **static segments before `/:param` routes**, public cacheable routes registered before authed wildcards (must mirror the CloudFront behavior ordering).
 
-## build.ts (CRITICAL — every gotcha here has caused a production outage)
+## build.ts (every gotcha here has caused a production outage)
 
 ```ts
 const result = await Bun.build({
@@ -76,7 +76,7 @@ const result = await Bun.build({
   format: "esm",
   minify: true,
   sourcemap: "external",
-  external: ["@aws-sdk/client-dynamodb", "@aws-sdk/lib-dynamodb"],  // ONLY @aws-sdk/*
+  external: ["@aws-sdk/client-dynamodb", "@aws-sdk/lib-dynamodb"],  // only @aws-sdk/*
 });
 if (!result.success) { console.error(result.logs); process.exit(1); }
 
@@ -85,7 +85,7 @@ writeFileSync("dist/package.json", JSON.stringify({ type: "module" }));
 ```
 
 Rules:
-- **Externalize ONLY `@aws-sdk/*`** (provided by the runtime). Everything else (`hono`, `jsonwebtoken`, `bcryptjs`, …) MUST be bundled.
+- **Externalize only `@aws-sdk/*`** (provided by the runtime). Everything else (`hono`, `jsonwebtoken`, `bcryptjs`, …) must be bundled, because the runtime does not have it.
 - **`dist/package.json` with `{"type":"module"}` is mandatory** for the ESM bundle.
 - CDK ships the artifact as-is: `lambda.Code.fromAsset("../services/<name>/dist")` — no CDK-side bundling.
 

@@ -40,8 +40,9 @@ From the spec dir (worktree copy if STATUS names one, else the main checkout):
   code existed. Set it against the gates' `plan-gap` findings: each plan-gap
   the review did not name is a miss of that review.
 - `notes/history.md` — rotated session detail, if present.
-- `tasks.md` — count the follow-up tasks (`T###<class><n>`: `o` opponent, `a`
-  reality-check, `s` security, `c` CI, `r` review feedback).
+- `tasks.md` — count the follow-up tasks (`T###<class><n>`: `p` project
+  reviewers, `o` opponent, `a` reality-check, `s` security, `c` CI, `r` review
+  feedback).
   Each one is a defect the original pass missed; the class tells you which gate caught it.
   The *Evidence:* lines are the per-task acceptance record — a task whose evidence was
   weak or absent at gate time is itself a process finding.
@@ -191,10 +192,11 @@ unclassified, or annotate a copy with the evidence for each mapping.
 
 Record actual usage/credits observations before/after in the same unit and their
 source; missing observations or baselines are unknown, never inferred from
-rounds, bytes or model prices. Record executed checks, cache hits, full-log bytes
-and returned-summary bytes as proxies only. The shipped 002 baseline is five
-opponent rounds, six wrong-result findings and one final reality-check report;
-two rounds/30% savings are hypotheses. Do not change models to claim savings.
+rounds, bytes or model prices. Dispatched Claude runs log their token counts in
+the main checkout's `notes/verification/telemetry.jsonl`, implement runs in the
+worktree's until teardown moves them over; `cost_usd` there is Claude Code's own
+estimate, not a bill. Record executed checks, cache hits, full-log bytes
+and returned-summary bytes as proxies only. Do not change models to claim savings.
 Name a human 14-day defect observation owner and concrete check-back date,
 retain raw sites and reopened findings, and name the next three measurement
 specs when known (otherwise unknown). Pending observations prevent a claim of

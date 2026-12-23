@@ -151,6 +151,13 @@ Edit exactly the files the task names. Smallest change that satisfies
 acceptance + AC. No drive-by refactors; no error paths the plan didn't call
 for. A genuinely required sibling change = a new task, not scope creep.
 
+**The checks are not yours to loosen.** Existing tests, `gate_checks` in
+`.specify/stack.yml`, and CI, lint and type configuration decide what passes.
+Don't delete, skip or relax one unless the task or the plan asks for it. When
+the task changes what one checks (an expected value, a snapshot, a project
+reference), update it to match. If one looks wrong for any other reason, stop
+and report it.
+
 **Ponytail — the smallest *complete* change.** Reuse before writing: the
 plan's pattern anchor and existing helpers first, then the standard library,
 then an installed dependency. No abstraction, option, or dependency the task

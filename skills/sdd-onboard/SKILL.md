@@ -113,10 +113,9 @@ machine-local.
 ## Grounding
 
 1. Every path, command, and contract in a brief comes from the checkout read this session — can't point at the source, leave it out.
-2. Re-read the brief template's section instructions before writing each section.
-3. Unreachable repo → `skipped: <reason>`, never a brief assembled from recollection.
-4. Entry-point commands are the actual ones found in the repo; the run's evidence is `brief-status.sh check`'s real output line.
-5. Research contradicts system-map.yml → surface it and fix the map (`system-map.sh check` passes); never a brief that quietly disagrees.
+2. Unreachable repo → `skipped: <reason>`, never a brief assembled from recollection.
+3. Entry-point commands are the actual ones found in the repo; the run's evidence is `brief-status.sh check`'s real output line.
+4. Research contradicts system-map.yml → surface it and fix the map (`system-map.sh check` passes); never a brief that quietly disagrees.
 
 ## Rules
 

@@ -1731,7 +1731,7 @@ vf_bindings() { # <spec-dir> <plan|tasks|through-stage> <stage-or-empty> <output
       }
       function flush(    exempt,followup,reuse,owner,i) {
         if (id=="") return
-        followup=(id ~ /^T[0-9][0-9][0-9][oascr][0-9]+$/)
+        followup=(id ~ /^T[0-9][0-9][0-9][a-z]+[0-9]+$/)
         exempt=!followup && !field_seen["Verify kind"] && (has_agent || task_stage=="Ship")
         if (!exempt) {
           if (!field_seen["Refs"]) diag("error","task " id " has no *Refs:* binding field")

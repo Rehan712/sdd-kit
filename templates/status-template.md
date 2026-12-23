@@ -51,4 +51,4 @@ uncommitted state, which checkout to work in (the worktree, once it exists).
 ## Next action
 
 The single next command or task. e.g. `/sdd:plan`, `/sdd:implement T004`,
-or "re-run gate after T010a/b are `[x]`".
+or "re-run gate after T010a1 and T010a2 are `[x]`".

@@ -20,8 +20,9 @@
 # go to stderr, so callers can do:  WT="$(spec-worktree.sh <spec-dir> | tail -1)"
 #
 # TEARDOWN (after merge): --remove detaches the worktree (refuses if it has
-# uncommitted changes); add --delete-branch to also delete spec/NNN-slug when
-# it's fully merged. Umbrella: combine with --repo <name> or --all-repos.
+# uncommitted changes) and keeps its run telemetry; add --delete-branch to also
+# delete spec/NNN-slug when it's fully merged. Umbrella: combine with
+# --repo <name> or --all-repos.
 #
 # Usage:
 #   spec-worktree.sh <spec-dir>                 # e.g. .../.specify/specs/004-foo
@@ -156,7 +157,7 @@ cut_one() {
 # remove_one <repo-path> — detach the worktree for spec/$slug; optionally
 # delete the branch when fully merged. Refuses a dirty worktree.
 remove_one() {
-  local repo="$1" branch="spec/$slug" wt
+  local repo="$1" branch="spec/$slug" wt rows="" telemetry=".specify/specs/$slug/notes/verification/telemetry.jsonl"
   wt="$(git -C "$repo" worktree list --porcelain | awk -v b="refs/heads/$branch" '
     /^worktree /{ w=substr($0, 10) }
     /^branch /{ if (substr($0, 8)==b) print w }
@@ -170,8 +171,18 @@ remove_one() {
     echo "commit or stash them first; a --remove must never destroy work" >&2
     return 1
   fi
+  # When <repo-path> is the worktree itself, act from the main checkout (listed
+  # first): this directory is about to go.
+  [[ ! "$repo" -ef "$wt" ]] || repo="$(git -C "$wt" worktree list --porcelain | sed -n '1s/^worktree //p')"
+  # Git ignores the run telemetry, so it goes with the worktree. Keep its rows in
+  # the checkout /sdd:retro reads; a tracked file comes with the merge instead.
+  if [[ -f "$wt/$telemetry" ]] && git -C "$wt" check-ignore -q "$telemetry"; then
+    rows="$(cat "$wt/$telemetry")"
+    { mkdir -p "$repo/${telemetry%/*}" && : >> "$repo/$telemetry"; } || return 1
+  fi
   git -C "$repo" worktree remove "$wt" >&2 || return 1
   echo "removed worktree $wt" >&2
+  [[ -z "$rows" ]] || printf '%s\n' "$rows" >> "$repo/$telemetry"
   if (( DELETE_BRANCH )); then
     if git -C "$repo" branch -d "$branch" >/dev/null 2>&1; then
       echo "deleted branch $branch (was fully merged)" >&2

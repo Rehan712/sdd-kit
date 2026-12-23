@@ -9,34 +9,33 @@ each tier can cost:
 | Work | Who | Tier | Tools |
 |---|---|---|---|
 | **Read-only** — search, docs lookup, running a named command, log digests | `sdd-scout` | `recon` (cheap) | no Edit/Write, and a Bash guard (`scout-guard.sh`) that refuses the common writes — git writes, kit state scripts, file mutation, redirects to a file, installs and deploys (a backstop, not a sandbox) |
-| **Writing code** — one task at a time, smallest complete change | stack experts, `test-engineer` | `implementation` (mid) — `[hard]` tasks and retries escalate to `implement-hard` | full |
-| **Judging it** — the two gates, the security pass | `opponent`, `reality-check`, `security-reviewer` | `reasoning` (strongest) | no Edit/Write — a reviewer never fixes what it grades |
+| **Writing code** — one task at a time, smallest complete change | stack experts, `test-engineer` | `implementation` (mid), and `test-engineer`'s own, stronger tier — `[hard]` tasks and retries escalate to `implement-hard` | full |
+| **Judging it** — the two gates, the security pass | `opponent`, `reality-check`, `security-reviewer` | `reasoning` (strongest), and `security-reviewer`'s own tier | no Edit/Write — a reviewer never fixes what it grades |
 
 The mapping is the **model policy**:
 
 - **`models.yml`** (machine-local, gitignored — like the registry) defines
   **tiers** (a model + reasoning effort per CLI) and maps **roles** to tiers.
-  Shipped defaults: `reasoning` = Claude `opus (xhigh)` / Codex `gpt-6.1-sol (xhigh)`
-  / Copilot `claude-opus-4.8` / Antigravity `gemini-4-neon (high)`; `implementation` =
-  `sonnet (high)` / `gpt-6.1-terra (high)` / `gpt-6.1-terra` / `gemini-4-hydrogen (medium)`;
-  `recon` = Claude `haiku (medium)` / Codex & Copilot `gpt-6-luna (medium)` /
-  Antigravity `gemini-4-hydrogen (low)` for the read-only scout.
-  Provider model ids are retired over time — if a default no longer launches
-  on your CLI, `model-policy.sh update <role> <model> --cli <cli>` swaps it. Roles: `specify` `plan` `tasks` `review` `retro` `orchestrator`
-  `opponent` `reality-check` `security-reviewer` `test-engineer`
-  `implement-hard` → reasoning (test-engineer because tests are the AC binding
-  every gate trusts; `audit` → reasoning for `/sdd:audit`; `implement-hard` is the escalation role — `[hard]`-tagged
-  tasks, failed-acceptance retries, and gate follow-ups dispatch on it instead
-  of repeating a failure at the tier that produced it; on Claude it is passed
-  as the model's alias family plus the tier's effort, so a pinned
-  `claude-opus-5-5` escalates as `opus`, and a hard tier that is the same
-  model at a higher effort still changes the retry); `implement` `stack-expert` `onboard` → implementation;
-  `explore` (the `sdd-scout` agent) → recon. All
-  of it is editable — add tiers, remap roles, or delete `models.yml` to run
-  everything on the session model.
+  The shipped models and efforts are in `models.example.yml`, the file
+  `setup.sh` copies it from; `scripts/model-policy.sh show` prints what this
+  machine uses. Provider model ids are retired over time — if a default no
+  longer launches on your CLI, `model-policy.sh update <role> <model> --cli
+  <cli>` swaps it. All of it is editable — add tiers, remap roles, or delete
+  `models.yml` to run everything on the session model. The shipped roles:
+    - `reasoning` — `specify` `plan` `tasks` `review` `retro` `go` `audit`
+      `orchestrator` `opponent` `reality-check`.
+    - `implementation` — `implement` `stack-expert` `onboard`.
+    - `recon` — `explore` (the `sdd-scout` agent).
+    - Three roles have a tier of their own: `security-reviewer`;
+      `test-engineer`, on a strong model because tests are the AC binding every
+      gate trusts; and `implement-hard`, the escalation role. `[hard]`-tagged
+      tasks, failed-acceptance retries, and gate follow-ups dispatch on
+      `implement-hard` instead of repeating a failure at the tier that produced
+      it. On Claude it is passed as the model's alias family plus the tier's
+      effort, so a pinned `claude-opus-5-5` escalates as `opus`, and a hard
+      tier that is the same model at a higher effort still changes the retry.
 - **`scripts/configure-models.sh`** is the wizard (runs on first `setup.sh`;
-  re-run anytime). `scripts/model-policy.sh show` prints the current mapping;
-  `check` validates it.
+  re-run anytime). `scripts/model-policy.sh check` validates the mapping.
 - **One-off edits from the command line** — no wizard, no hand-editing:
   `scripts/model-policy.sh update plan claude-opus-5 xhigh` changes the model
   (+ effort) behind a role (it edits the tier the role points at and warns
