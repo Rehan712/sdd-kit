@@ -1142,12 +1142,13 @@ vf_policy_git_get() { # <repo-or-empty> <git-key> <local-only:0|1>
   return 3
 }
 
-# Resolve effective verification policy for <spec-dir> [repo-root].
+# Resolve effective verification policy for <spec-dir> [repo-root]; [stack.yml]
+# stands in for the repository's own.
 # Precedence: env SDD_VERIFICATION_* > spec.md frontmatter > stack.yml > git config > defaults.
 # Sets VF_POLICY_MODE, VF_POLICY_FLOOR, VF_POLICY_RERUN_TASKS, VF_POLICY_CHECKPOINTS,
 # VF_POLICY_ROUND_CAP and VF_POLICY_CONTRACT.
-vf_policy() { # <spec-dir> [repo-root]
-  local spec="$1" repo="${2:-}" stack="" tmp="" git_root="" local_only=0
+vf_policy() { # <spec-dir> [repo-root] [stack.yml]
+  local spec="$1" repo="${2:-}" stack="${3:-}" tmp="" git_root="" local_only=0
   local fm_mode="" fm_floor="" fm_rerun="" fm_cp="" fm_cap=""
   local st_mode="" st_floor="" st_rerun="" st_cp="" st_cap=""
   local val="" key="" pcount=""
@@ -1176,8 +1177,8 @@ vf_policy() { # <spec-dir> [repo-root]
   else
     git_root="$(vf_git -C "$repo" rev-parse --show-toplevel 2>/dev/null || true)"
   fi
-  if [[ -n "$repo" && -f "$repo/.specify/stack.yml" ]]; then
-    stack="$repo/.specify/stack.yml"
+  [[ -n "$stack" || -z "$repo" ]] || stack="$repo/.specify/stack.yml"
+  if [[ -f "$stack" ]]; then
     tmp="$(mktemp -d "${TMPDIR:-/tmp}/vf-policy.XXXXXX")" || return 3
     if ! vf_config "$stack" "" "$tmp/cfg"; then rm -rf "$tmp"; return 3; fi
     while IFS= read -r -d '' key && IFS= read -r -d '' val; do
@@ -3622,6 +3623,26 @@ _vf_gate_commands() {
   done < "$2/commands.nul"
 }
 
+# _vf_branch_point <repo> — sets the caller's `base`, the `refs` that exist for it
+# and `mb`, the commit where the checked-out branch left it; 1 when there is none.
+_vf_branch_point() {
+  local branch ref
+  branch="$(git -C "$1" symbolic-ref --quiet --short HEAD)"
+  # sddBase: the base spec-worktree.sh --base cut this branch from. repo_base goes by
+  # the branch's own stack.yml, which may name this very branch or one that does not exist.
+  for base in "$(git -C "$1" config --get "branch.$branch.sddBase")" "$(repo_base "$1")" "$(default_base "$1")"; do
+    [[ "$branch" != spec/* || "$base" != "$branch" ]] || continue
+    refs=()
+    for ref in "refs/heads/$base" "refs/remotes/origin/$base"; do
+      ! git -C "$1" show-ref --verify --quiet "$ref" || refs+=("$ref")
+    done
+    (( ${#refs[@]} == 0 )) || break
+  done
+  # Given both refs, merge-base answers for the newer one: a stale local base
+  # would report what other branches merged.
+  [[ "$branch" != "$base" && ${#refs[@]} != 0 ]] && mb="$(git -C "$1" merge-base HEAD "${refs[@]}")"
+}
+
 # vf_changed_checks <spec> <roots.nul> <out> — what each branch did to its own
 # checks since it left its base: the existing tests it changed, and the check
 # settings it changed or added. The floor runs the branch's own copies, so a
@@ -3632,7 +3653,7 @@ _vf_gate_commands() {
 vf_changed_checks() (
   # Not `tmp`: that is the caller's folder, and bash 3.2 can run an EXIT trap
   # after this function's locals are gone.
-  local spec="$1" roots="$2" out="$3" work asked repo branch base ref refs mb now was tip command id by word paths list settings excused show=0 rc=0
+  local spec="$1" roots="$2" out="$3" work asked repo base ref refs mb now was tip command id by word paths list settings excused show=0 rc=0
   local stat=(diff --no-color -M --compact-summary '--stat=200,150')
   work="$(mktemp -d "${TMPDIR:-/tmp}/vf-checks.XXXXXX")" || return 3
   trap 'rm -rf "$work"' EXIT
@@ -3646,19 +3667,8 @@ vf_changed_checks() (
   ' "$spec/tasks.md")" || return 3
   : > "$out" || return 3
   while IFS= read -r -d '' repo; do
-    branch="$(git -C "$repo" symbolic-ref --quiet --short HEAD)"
-    # sddBase: the base spec-worktree.sh --base cut this branch from.
-    for base in "$(git -C "$repo" config --get "branch.$branch.sddBase")" "$(repo_base "$repo")"; do
-      refs=()
-      for ref in "refs/heads/$base" "refs/remotes/origin/$base"; do
-        ! git -C "$repo" show-ref --verify --quiet "$ref" || refs+=("$ref")
-      done
-      (( ${#refs[@]} == 0 )) || break
-    done
-    # Given both refs, merge-base answers for the newer one: a stale local base
-    # would report what other branches merged.
-    if [[ "$branch" == "$base" || ${#refs[@]} == 0 ]] || ! mb="$(git -C "$repo" merge-base HEAD "${refs[@]}")"; then
-      show=1; printf '%s: not compared, it has no branch point from %s\n' "$repo" "$base" >> "$out"
+    if ! _vf_branch_point "$repo"; then
+      show=1; printf '%s: not compared, it has no branch point from %s\n' "$repo" "$(repo_base "$repo")" >> "$out"
       continue
     fi
 
@@ -3711,6 +3721,42 @@ vf_changed_checks() (
     echo 'floor notice: changed tests and check settings, for the opponent to judge (full list: changed-checks.txt in the floor folder)' >&2
     sed 20q "$out" >&2
   fi
+)
+
+# vf_off_check <spec> [repo] — call it when vf_policy resolved to `off`: 3 when this
+# branch switched its own checks off. It resolves the policy again with spec.md and
+# .specify/stack.yml as they were before the branch, so an `off` that comes from
+# there, from git config or from the environment stands.
+vf_off_check() (
+  local spec="$1" repo="${2:-}" explicit="$VF_POLICY_EXPLICIT" work base refs mb ref file lines known=1
+  work="$(mktemp -d "${TMPDIR:-/tmp}/vf-off.XXXXXX")" || return 3
+  trap 'rm -rf "$work"' EXIT
+  vf_git_local_unset || return 3
+  [[ -n "$repo" ]] || repo="$(git -C "$spec" rev-parse --show-toplevel 2>/dev/null)"
+  if [[ -n "$repo" ]] && _vf_branch_point "$repo"; then
+    git -C "$repo" show "$mb:.specify/stack.yml" > "$work/stack.yml" 2>/dev/null || rm "$work/stack.yml"
+    # A spec that is not there yet: the first version committed on the branch.
+    for ref in "$mb" "$(git -C "$spec" rev-list "$mb..HEAD" -- spec.md 2>/dev/null | tail -1)"; do
+      [[ -z "$ref" ]] || ! git -C "$spec" show "$ref:./spec.md" > "$work/spec.md" 2>/dev/null || break
+    done
+    [[ -s "$work/spec.md" ]] || { known=0; cp "$spec/spec.md" "$work/spec.md" 2>/dev/null; }
+    # A spec with no mode set resolves to off too, but its floor runs: read it as fast.
+    if vf_policy "$work" "$repo" "$work/stack.yml" 2>/dev/null &&
+       { (( explicit <= VF_POLICY_EXPLICIT )) || SDD_VERIFICATION_MODE=fast vf_policy "$work" "$repo" "$work/stack.yml" 2>/dev/null; }; then
+      if [[ "$VF_POLICY_MODE" != off && "$VF_POLICY_FLOOR" != off ]]; then
+        echo "floor gap: this branch switched its own checks off since it left $base (${mb:0:12}):" >&2
+        for file in "$spec/spec.md" "$repo/.specify/stack.yml"; do
+          lines="$(diff <(grep -s '^verification_' "$work/${file##*/}") <(grep -s '^verification_' "$file") |
+            sed -n 's/^</  before:/p; s/^>/  now:   /p')"
+          [[ -z "$lines" ]] || printf '%s\n%s\n' "$file" "$lines" >&2
+        done
+        echo 'Put it back, or ask the user: only they may choose off, and outside this branch.' >&2
+        return 3
+      fi
+      (( ! known )) || return 0
+    fi
+  fi
+  (( ! explicit )) || echo 'floor notice: the checks are off, with no earlier version to compare that with' >&2
 )
 
 vf_gate_snapshot() ( # spec roots combined-output [per-root digest catalog]
@@ -3802,6 +3848,7 @@ vf_gate_floor() {
   done
   vf_policy "$spec" || return 3
   if [[ "$VF_POLICY_EXPLICIT" == 1 && ( "$VF_POLICY_MODE" == off || "$VF_POLICY_FLOOR" == off ) ]]; then
+    vf_off_check "$spec" || return 3
     printf 'result=FLOOR-skipped mode=%s floor=%s exit=0 executed=0 cache-hits=0\n' "$VF_POLICY_MODE" "$VF_POLICY_FLOOR"
     return 0
   fi

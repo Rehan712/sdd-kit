@@ -728,6 +728,123 @@ test_floor_refuses_a_gate_command_the_branch_dropped() {
   changed_checks 0 "$spec" "$repo"
 }
 
+no_way_through() { # <spec> <what changed>: no floor, no round, no PR
+  local gap='floor gap: this branch switched its own checks off since it left dev'
+  run_rc 3 "$SCRIPTS/spec-gate.sh" floor "$1"
+  assert_contains "$OUT" "$gap"; assert_contains "$OUT" "$2"
+  run_rc 3 "$SCRIPTS/spec-gate.sh" round "$1" opponent
+  assert_contains "$OUT" "$gap"; assert_contains "$OUT" "$2"
+  run_rc 4 "$SCRIPTS/spec-pr.sh" --verify-head "$1"
+  assert_contains "$OUT" "$gap"; assert_contains "$OUT" "$2"
+}
+
+test_a_branch_cannot_switch_its_own_checks_off() {
+  local spec repo branch stack base
+  local skipped='result=FLOOR-skipped mode=fast floor=off exit=0 executed=0 cache-hits=0'
+  local unknown='floor notice: the checks are off, with no earlier version to compare that with'
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  mkdir "$SANDBOX/tmp" && export TMPDIR="$SANDBOX/tmp"
+  . "$SCRIPTS/lib.sh"
+  spec="$(make_fast_git_spec selfoff fast)"
+  repo="$(cd "$spec/../../.." && pwd -P)"
+  branch="spec/${spec##*/}"
+  stack="$repo/.specify/stack.yml"
+  fm_set "$spec/STATUS.md" opponent CLEARED
+  fm_set "$spec/STATUS.md" reality_check READY
+  fixture_git -C "$repo" commit -qam 'claimed verdicts'
+  fixture_git -C "$repo" branch -M dev
+  fixture_git -C "$repo" checkout -qb "$branch"
+
+  # Off in spec.md, which also wins over a floor setting.
+  fm_set "$spec/spec.md" verification_mode off
+  export SDD_VERIFICATION_FLOOR=before-gates
+  no_way_through "$spec" "$spec/spec.md"$'\n  before: verification_mode: fast\n  now:    verification_mode: off\n'
+  unset SDD_VERIFICATION_FLOOR
+  # Without the line, the labels in STATUS.md would be the PR's only proof.
+  sed '/^verification_mode:/d' "$spec/spec.md" > "$SANDBOX/spec.md" && cp "$SANDBOX/spec.md" "$spec/spec.md"
+  run_rc 4 "$SCRIPTS/spec-pr.sh" --verify-head "$spec"
+  assert_contains "$OUT" $'spec.md\n  before: verification_mode: fast\nPut it back'
+
+  # Off in stack.yml, for a strict floor too.
+  fixture_git -C "$repo" checkout -q -- .
+  printf 'verification_floor: off\n' >> "$stack"
+  no_way_through "$spec" "$stack"$'\n  now:    verification_floor: off\n'
+  run_rc 3 env SDD_VERIFICATION_MODE=strict "$SCRIPTS/spec-gate.sh" floor "$spec"
+  # Naming another base in the same file does not hide it.
+  cp "$stack" "$SANDBOX/stack.yml"
+  for base in "$branch" no-such-branch; do
+    printf 'base_branch: %s\n' "$base" >> "$stack"
+    no_way_through "$spec" "$stack"$'\n  now:    verification_floor: off\n'
+    cp "$SANDBOX/stack.yml" "$stack"
+  done
+  # On the base itself there is no branch to blame, also when dev is not the base.
+  fixture_git -C "$repo" checkout -qb main
+  printf 'base_branch: main\n' >> "$stack"
+  run_rc 0 "$SCRIPTS/spec-gate.sh" floor "$spec"
+  assert_contains "$OUT" "$unknown"
+  cp "$SANDBOX/stack.yml" "$stack"
+  fixture_git -C "$repo" checkout -q "$branch"
+
+  # The user's own choice stands: the environment, git config, the base branch.
+  run_rc 0 env SDD_VERIFICATION_FLOOR=off "$SCRIPTS/spec-gate.sh" floor "$spec"
+  assert_eq "$skipped" "$OUT"
+  fixture_git -C "$repo" config sdd.verificationFloor off
+  run_rc 0 "$SCRIPTS/spec-gate.sh" floor "$spec"
+  assert_eq "$skipped" "$OUT"
+  fixture_git -C "$repo" config --unset sdd.verificationFloor
+  fixture_git -C "$repo" stash -q
+  fixture_git -C "$repo" checkout -q dev
+  fixture_git -C "$repo" stash pop -q
+  fixture_git -C "$repo" commit -qam 'floor off for everyone'
+  fixture_git -C "$repo" checkout -q "$branch"
+  fixture_git -C "$repo" merge -q dev
+  run_rc 0 "$SCRIPTS/spec-gate.sh" floor "$spec"
+  assert_eq "$skipped" "$OUT"
+  run_rc 0 "$SCRIPTS/spec-gate.sh" round "$spec" opponent
+  run_rc 0 "$SCRIPTS/spec-pr.sh" --verify-head "$spec"
+  assert_eq "$(fixture_git -C "$repo" rev-parse HEAD)" "$OUT"
+
+  # A spec from before these settings: its floor runs and its PR goes by the
+  # labels. That stays, but the branch cannot switch the floor off.
+  fixture_git -C "$repo" checkout -q dev
+  sed '/^verification_floor:/d' "$stack" > "$SANDBOX/stack.yml" && cp "$SANDBOX/stack.yml" "$stack"
+  cp "$SANDBOX/spec.md" "$spec/spec.md"
+  fixture_git -C "$repo" commit -qam 'no settings'
+  fixture_git -C "$repo" checkout -q "$branch"
+  fixture_git -C "$repo" merge -q dev
+  run_rc 0 "$SCRIPTS/spec-pr.sh" --verify-head "$spec"
+  assert_eq "$(fixture_git -C "$repo" rev-parse HEAD)" "$OUT"
+  fm_set "$spec/spec.md" verification_mode off
+  no_way_through "$spec" $'spec.md\n  now:    verification_mode: off\n'
+  fm_set "$spec/spec.md" verification_mode fast
+  fixture_git -C "$repo" config sdd.verificationFloor off
+  run_rc 0 "$SCRIPTS/spec-gate.sh" floor "$spec"
+  assert_eq "$skipped" "$OUT" 'off in git config stands when the branch adds a mode'
+  fixture_git -C "$repo" config --unset sdd.verificationFloor
+
+  # A spec first committed on its own branch: that version says what it was.
+  mv "$spec" "$SANDBOX/newborn"
+  fixture_git -C "$repo" checkout -q dev
+  rm -rf "$spec"
+  fixture_git -C "$repo" commit -qam 'no spec here'
+  fixture_git -C "$repo" checkout -qb spec/002-newborn
+  spec="${spec%/*}/002-newborn"
+  mv "$SANDBOX/newborn" "$spec"
+  fm_set "$spec/spec.md" verification_mode off
+  run_rc 0 "$SCRIPTS/spec-gate.sh" floor "$spec"
+  assert_contains "$OUT" "$unknown"
+  fm_set "$spec/spec.md" verification_mode fast
+  fixture_git -C "$repo" add . && fixture_git -C "$repo" commit -qm 'spec docs'
+  fm_set "$spec/spec.md" verification_mode off
+  fixture_git -C "$repo" commit -qam 'switched off'
+  no_way_through "$spec" $'spec.md\n  before: verification_mode: fast\n  now:    verification_mode: off\n'
+  fixture_git -C "$repo" reset -q --soft dev
+  fixture_git -C "$repo" commit -qm 'spec docs, off from the start'
+  run_rc 0 env SDD_VERIFICATION_FLOOR=before-gates "$SCRIPTS/spec-gate.sh" floor "$spec"
+  assert_eq 'result=FLOOR-skipped mode=off floor=before-gates exit=0 executed=0 cache-hits=0' "$OUT"
+  assert_eq '' "$(ls -A "$TMPDIR")" 'temporary files left behind'
+}
+
 test_fast_ready_ac_completeness_and_release_guard_sealed_rounds() {
   local spec repo report head
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1

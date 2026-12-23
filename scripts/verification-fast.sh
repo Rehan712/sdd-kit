@@ -776,6 +776,7 @@ vf_fast_round() { # <spec> <gate> [--ensure-floor [--force-suite] | --floor id |
   done
   [[ "$force_suite" == 0 || "$ensure_floor" == 1 ]] || return 2
   spec="$(cd "$spec" && pwd -P)" || return 3
+  [[ "$VF_POLICY_MODE" != off && "$VF_POLICY_FLOOR" != off ]] || vf_off_check "$spec" || return 3
 
   # When --ensure-floor is requested in fast mode (before acquiring vf_lock),
   # reuse a valid current floor or run vf_fast_floor automatically.
